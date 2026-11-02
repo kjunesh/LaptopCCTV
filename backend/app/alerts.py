@@ -1,0 +1,271 @@
+"""Motion alerts via Telegram and email, with optional snapshot attachments."""
+
+from __future__ import annotations
+
+import html
+import logging
+import smtplib
+import ssl
+import threading
+import time
+from datetime import datetime
+from email.message import EmailMessage
+from pathlib import Path
+from typing import Optional
+
+import httpx
+
+from .config import AppPaths, StartupConfig, public_base_url
+from .database import Database
+from .models import MotionEvent
+from .settings_store import AlertSettings, SettingsStore
+
+LOG = logging.getLogger("laptopcctv.alerts")
+
+
+class AlertService:
+    def __init__(
+        self,
+        db: Database,
+        paths: AppPaths,
+        startup: StartupConfig,
+        settings: SettingsStore,
+    ) -> None:
+        self.db = db
+        self.paths = paths
+        self.startup = startup
+        self.settings = settings
+        self._lock = threading.Lock()
+        self._last_alert = 0.0
+        self._last_error = ""
+        self._sent = 0
+        self._failed = 0
+        self._last_sent_at = ""
+        self._pending: set[threading.Thread] = set()
+
+    # ------------------------------------------------------------------ public
+    def handle_motion(self, payload: dict) -> None:
+        """Called from the recorder thread; dispatch without blocking capture."""
+
+        alerts = self.settings.get().alerts
+        if not (alerts.telegram_enabled or alerts.email_enabled):
+            LOG.debug("Motion event %s has alerts disabled", payload.get("event_id"))
+            return
+        now = time.monotonic()
+        with self._lock:
+            if self._last_alert and now - self._last_alert < alerts.cooldown_seconds:
+                LOG.info(
+                    "Motion alert suppressed by cooldown (%ss remaining)",
+                    int(alerts.cooldown_seconds - (now - self._last_alert)),
+                )
+                return
+            self._last_alert = now
+        thread = threading.Thread(
+            target=self._deliver,
+            args=(dict(payload), alerts.model_copy(deep=True)),
+            name="motion-alert",
+            daemon=True,
+        )
+        thread.start()
+        self._track(thread)
+
+    def _track(self, thread: threading.Thread) -> None:
+        with self._lock:
+            self._pending.add(thread)
+
+    def wait(self, timeout: float = 20.0) -> None:
+        deadline = time.monotonic() + timeout
+        while True:
+            with self._lock:
+                pending = list(self._pending)
+            if not pending:
+                return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            pending[0].join(timeout=min(remaining, 1.0))
+            with self._lock:
+                self._pending = {t for t in self._pending if t.is_alive()}
+
+    # ---------------------------------------------------------------- delivery
+    def _deliver(self, payload: dict, alerts: AlertSettings) -> None:
+        message = self._message(payload)
+        event_id = payload.get("event_id")
+        snapshot = self._resolve_snapshot(payload.get("snapshot_path"))
+        successes: list[str] = []
+        failures: list[str] = []
+
+        if alerts.telegram_enabled:
+            ok, detail = self._send_telegram(alerts, message, snapshot if alerts.attach_snapshot else None)
+            (successes if ok else failures).append(f"telegram: {detail}")
+
+        if alerts.email_enabled:
+            ok, detail = self._send_email(alerts, message, snapshot if alerts.attach_snapshot else None)
+            (successes if ok else failures).append(f"email: {detail}")
+
+        with self._lock:
+            if successes:
+                self._sent += 1
+                self._last_sent_at = datetime.now().isoformat(timespec="seconds")
+            if failures:
+                self._failed += 1
+                self._last_error = "; ".join(failures)[:500]
+
+        if successes and event_id:
+            try:
+                with self.db.session() as db:
+                    event = db.get(MotionEvent, int(event_id))
+                    if event is not None:
+                        event.alert_sent = True
+            except Exception:
+                LOG.exception("Could not mark motion event %s as alerted", event_id)
+        if successes:
+            LOG.info("Motion alert sent for event %s via %s", event_id, ", ".join(successes))
+        if failures:
+            LOG.warning("Motion alert failures for event %s: %s", event_id, "; ".join(failures))
+
+    def _message(self, payload: dict) -> str:
+        camera = payload.get("camera_name") or "Camera"
+        occurred = payload.get("occurred_at") or datetime.now().isoformat(timespec="seconds")
+        area = payload.get("area_percent")
+        link = f"{public_base_url(self.startup)}/events"
+        lines = [
+            "Motion detected",
+            f"Camera: {camera}",
+            f"Time: {occurred}",
+        ]
+        if area is not None:
+            lines.append(f"Motion area: {area}%")
+        lines.append(f"Dashboard: {link}")
+        return "\n".join(lines)
+
+    def _resolve_snapshot(self, relative: Optional[str]) -> Optional[Path]:
+        if not relative:
+            return None
+        candidate = (self.paths.data_dir / relative).resolve()
+        try:
+            candidate.relative_to(self.paths.data_dir.resolve())
+        except ValueError:
+            LOG.warning("Refusing to attach snapshot outside the data dir")
+            return None
+        return candidate if candidate.is_file() else None
+
+    # ---------------------------------------------------------------- telegram
+    def _send_telegram(
+        self, alerts: AlertSettings, message: str, snapshot: Optional[Path]
+    ) -> tuple[bool, str]:
+        token = alerts.telegram_token.strip()
+        chat_id = alerts.telegram_chat_id.strip()
+        if not token or not chat_id:
+            return False, "bot token or chat ID is missing"
+        base = f"https://api.telegram.org/bot{token}"
+        try:
+            with httpx.Client(timeout=20.0) as client:
+                if snapshot is not None:
+                    with snapshot.open("rb") as handle:
+                        response = client.post(
+                            f"{base}/sendPhoto",
+                            data={
+                                "chat_id": chat_id,
+                                "caption": message[:1024],
+                                "disable_notification": "false",
+                            },
+                            files={"photo": (snapshot.name, handle, "image/jpeg")},
+                        )
+                    if response.status_code == 200 and response.json().get("ok"):
+                        return True, "photo sent"
+                    # Retry as text if Telegram rejects the image.
+                response = client.post(
+                    f"{base}/sendMessage",
+                    data={"chat_id": chat_id, "text": message[:4000], "disable_web_page_preview": "true"},
+                )
+            if response.status_code == 200 and response.json().get("ok"):
+                return True, "message sent"
+            detail = ""
+            try:
+                detail = response.json().get("description", "")
+            except Exception:
+                detail = response.text[:200]
+            return False, f"Telegram rejected the request ({response.status_code}): {detail}"
+        except Exception as exc:
+            return False, f"{type(exc).__name__}: {exc}"
+
+    # ------------------------------------------------------------------- email
+    def _send_email(
+        self, alerts: AlertSettings, message: str, snapshot: Optional[Path]
+    ) -> tuple[bool, str]:
+        recipients = [item.strip() for item in alerts.smtp_to.split(",") if item.strip()]
+        sender = alerts.smtp_from or alerts.smtp_user
+        if not (alerts.smtp_host and recipients and sender):
+            return False, "SMTP host, sender or recipients are missing"
+        email = EmailMessage()
+        email["Subject"] = "Laptop CCTV: motion detected"
+        email["From"] = sender
+        email["To"] = ", ".join(recipients)
+        email.set_content(message)
+        html_body = f"<p>{html.escape(message).replace(chr(10), '<br>')}</p>"
+        if snapshot is not None:
+            html_body += '<p><img src="cid:motion-snapshot" alt="Motion snapshot" style="max-width:640px"></p>'
+        email.add_alternative(html_body, subtype="html")
+        if snapshot is not None:
+            data = snapshot.read_bytes()
+            parts = email.get_payload()
+            if isinstance(parts, list) and len(parts) > 1 and isinstance(parts[1], EmailMessage):
+                parts[1].add_related(
+                    data,
+                    maintype="image",
+                    subtype="jpeg",
+                    cid="<motion-snapshot>",
+                    filename=snapshot.name,
+                )
+        try:
+            context = ssl.create_default_context()
+            if alerts.smtp_security == "ssl":
+                server: smtplib.SMTP = smtplib.SMTP_SSL(
+                    alerts.smtp_host, alerts.smtp_port, timeout=25, context=context
+                )
+            else:
+                server = smtplib.SMTP(alerts.smtp_host, alerts.smtp_port, timeout=25)
+            with server:
+                server.ehlo()
+                if alerts.smtp_security == "starttls":
+                    server.starttls(context=context)
+                    server.ehlo()
+                if alerts.smtp_user:
+                    server.login(alerts.smtp_user, alerts.smtp_password)
+                server.send_message(email)
+            return True, f"sent to {len(recipients)} recipient(s)"
+        except Exception as exc:
+            return False, f"{type(exc).__name__}: {exc}"
+
+    # -------------------------------------------------------------------- tests
+    def send_test(self, channel: str) -> tuple[bool, str]:
+        alerts = self.settings.get().alerts
+        message = (
+            "Laptop CCTV test alert\n"
+            f"Sent {datetime.now().isoformat(timespec='seconds')}\n"
+            f"Dashboard: {public_base_url(self.startup)}/"
+        )
+        if channel == "telegram":
+            if not alerts.telegram_token or not alerts.telegram_chat_id:
+                return False, "Telegram is not configured"
+            return self._send_telegram(alerts, message, None)
+        if channel == "email":
+            if not (alerts.smtp_host and alerts.smtp_to and (alerts.smtp_from or alerts.smtp_user)):
+                return False, "Email is not configured"
+            return self._send_email(alerts, message, None)
+        return False, "channel must be 'telegram' or 'email'"
+
+    def status(self) -> dict:
+        alerts = self.settings.get().alerts
+        with self._lock:
+            return {
+                "telegram_enabled": alerts.telegram_enabled,
+                "email_enabled": alerts.email_enabled,
+                "cooldown_seconds": alerts.cooldown_seconds,
+                "sent": self._sent,
+                "failed": self._failed,
+                "last_sent_at": self._last_sent_at,
+                "last_error": self._last_error,
+                "in_flight": sum(1 for t in self._pending if t.is_alive()),
+            }

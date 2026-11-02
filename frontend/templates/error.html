@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <title>{{ title }} · Laptop CCTV Server</title>
+  <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/vendor/bootstrap/bootstrap.min.css">
+  <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="/static/css/app.css">
+  <script src="/static/js/theme-init.js"></script>
+</head>
+<body class="error-page">
+  <div class="auth-backdrop" aria-hidden="true">
+    <div class="auth-grid"></div>
+    <div class="auth-glow auth-glow-a"></div>
+    <div class="auth-glow auth-glow-b"></div>
+  </div>
+  <main class="error-card">
+    <img src="/static/img/favicon.svg" width="52" height="52" alt="">
+    <div class="error-code">{{ status_code }}</div>
+    <h1>{{ title }}</h1>
+    <p>{{ message }}</p>
+    <div class="d-flex gap-2 justify-content-center">
+      <a class="btn btn-primary" href="/dashboard"><i class="bi bi-broadcast-pin me-2"></i>Go to dashboard</a>
+      {% if not user %}<a class="btn btn-ghost" href="/login">Sign in</a>{% endif %}
+    </div>
+    <div class="auth-version">Laptop CCTV Server v{{ version }}</div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <title>Set up Laptop CCTV Server</title>
+  <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/vendor/bootstrap/bootstrap.min.css">
+  <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body class="auth-page" data-token-path="{{ token_path }}" data-data-dir="{{ data_dir }}">
+  <div class="auth-backdrop" aria-hidden="true">
+    <div class="auth-grid"></div>
+    <div class="auth-glow auth-glow-a"></div>
+    <div class="auth-glow auth-glow-b"></div>
+  </div>
+
+  <main class="auth-shell auth-shell-setup">
+    <section class="auth-brand d-none d-lg-flex">
+      <div class="brand-lockup">
+        <img src="/static/img/favicon.svg" width="54" height="54" alt="" class="brand-logo-lg">
+        <div>
+          <div class="brand-eyebrow">FIRST-RUN SETUP</div>
+          <h1>Secure your<br><span>camera</span></h1>
+        </div>
+      </div>
+      <p class="auth-tagline">Create the administrator account. You will use it to sign in and manage every setting.</p>
+      <ol class="setup-steps">
+        <li class="active"><span>1</span><div><strong>Create account</strong><small>Administrator with full access</small></div></li>
+        <li><span>2</span><div><strong>Configure camera</strong><small>Source, resolution and audio</small></div></li>
+        <li><span>3</span><div><strong>Start monitoring</strong><small>Live view, alerts and recordings</small></div></li>
+      </ol>
+      <div class="auth-footnote">
+        <span class="status-dot status-dot-ok"></span>
+        <span>Your data stays on this machine</span>
+      </div>
+    </section>
+
+    <section class="auth-card-wrap">
+      <div class="auth-card auth-card-wide">
+        <div class="auth-card-head">
+          <div class="auth-mobile-brand">
+            <img src="/static/img/favicon.svg" width="38" height="38" alt="">
+            <span>Laptop CCTV</span>
+          </div>
+          <h2>Create administrator</h2>
+          <p>Finish this one-time step to unlock the dashboard.</p>
+        </div>
+
+        <div id="setupAlert" class="alert alert-danger py-2 d-none" role="alert"></div>
+
+        <div class="setup-token-box">
+          <div class="d-flex gap-3">
+            <div class="setup-token-icon"><i class="bi bi-key-fill"></i></div>
+            <div class="flex-grow-1">
+              <strong>Setup token required</strong>
+              <p class="mb-2">The installer creates a one-time token. Open this file in Notepad and paste the token below.</p>
+              <div class="token-path">
+                <code id="tokenPath">{{ token_path }}</code>
+                <button class="btn btn-sm btn-outline-secondary" type="button" id="copyTokenPath" title="Copy path"><i class="bi bi-copy"></i></button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <form id="setupForm" class="vstack gap-3" novalidate>
+          <div>
+            <label for="token" class="form-label">Setup token</label>
+            <input class="form-control font-monospace" id="token" name="token" autocomplete="off" spellcheck="false" maxlength="200" required>
+          </div>
+          <div class="row g-3">
+            <div class="col-md-6">
+              <label for="username" class="form-label">Administrator username</label>
+              <input class="form-control" id="username" name="username" autocomplete="username" maxlength="64" required>
+            </div>
+            <div class="col-md-6">
+              <label for="lanUrl" class="form-label">Dashboard address</label>
+              <input class="form-control" id="lanUrl" value="{{ lan_url }}" readonly>
+            </div>
+          </div>
+          <div class="row g-3">
+            <div class="col-md-6">
+              <label for="password" class="form-label">Password</label>
+              <div class="input-group">
+                <input class="form-control" id="password" name="password" type="password" autocomplete="new-password" maxlength="128" required>
+                <button class="btn btn-outline-secondary" type="button" data-toggle-password="password" aria-label="Show password"><i class="bi bi-eye"></i></button>
+              </div>
+              <div class="form-text">At least 10 characters, including a letter and a number.</div>
+            </div>
+            <div class="col-md-6">
+              <label for="confirm" class="form-label">Confirm password</label>
+              <input class="form-control" id="confirm" name="confirm" type="password" autocomplete="new-password" maxlength="128" required>
+            </div>
+          </div>
+          <div class="setup-password-meter" aria-hidden="true">
+            <div class="meter-track"><span id="passwordMeter"></span></div>
+            <span id="passwordMeterLabel">Password strength</span>
+          </div>
+          <button class="btn btn-primary btn-lg auth-submit" id="setupButton" type="submit">
+            <span class="spinner-border spinner-border-sm d-none" id="setupSpinner" aria-hidden="true"></span>
+            <span class="label">Create account &amp; continue</span>
+            <i class="bi bi-arrow-right"></i>
+          </button>
+        </form>
+        <div class="auth-meta">
+          <i class="bi bi-shield-check"></i>
+          <span>The setup token is deleted automatically after the administrator is created.</span>
+        </div>
+        <div class="auth-version">Laptop CCTV Server v{{ version }}</div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/js/setup.js"></script>
+</body>
+</html>

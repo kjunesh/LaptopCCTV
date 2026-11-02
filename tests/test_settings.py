@@ -1,0 +1,231 @@
+"""Tests for validated runtime settings, masking and persistence."""
+
+from __future__ import annotations
+
+import pytest
+from pydantic import ValidationError
+
+from app.database import Database
+from app.settings_store import (
+    MASK,
+    AlertSettings,
+    CameraSettings,
+    DdnsSettings,
+    MotionSettings,
+    RecordingSettings,
+    RuntimeSettings,
+    SecuritySettings,
+    SettingsStore,
+)
+
+
+def test_defaults() -> None:
+    settings = RuntimeSettings()
+    assert settings.camera.source == "0"
+    assert settings.camera.width == 1280
+    assert settings.camera.height == 720
+    assert settings.camera.stream_fps == 10
+    assert settings.recording.mode == "motion"
+    assert settings.recording.segment_minutes == 10
+    assert settings.recording.retention_days == 14
+    assert settings.motion.enabled is True
+    assert settings.audio.enabled is False
+    assert settings.security.login_max_attempts == 5
+    assert settings.alerts.cooldown_seconds == 300
+    assert settings.ddns.provider == "duckdns"
+    assert settings.system.public_ip_enabled is True
+
+
+def test_camera_normalization_and_limits() -> None:
+    camera = CameraSettings(
+        source=" 1 ",
+        width=1281,
+        height=721,
+        fps=12,
+        stream_fps=30,
+        low_stream_width=1280,
+        low_stream_fps=15,
+        fourcc="mjpg",
+    )
+    assert camera.source == "1"
+    assert camera.width == 1280
+    assert camera.height == 720
+    assert camera.stream_fps == 12  # capped at capture fps
+    assert camera.low_stream_width == 1280
+    assert camera.low_stream_fps == 12  # capped at stream fps
+    assert camera.fourcc == "MJPG"
+
+    capped = CameraSettings(
+        width=640, height=480, fps=30, stream_fps=30, low_stream_width=1280, low_stream_fps=15
+    )
+    assert capped.low_stream_width == 640  # capped at width
+    assert capped.low_stream_fps == 15
+
+    simulator = CameraSettings(source="simulator")
+    assert simulator.source == "simulator"
+
+    with pytest.raises(ValidationError):
+        CameraSettings(source="not-a-source")
+    with pytest.raises(ValidationError):
+        CameraSettings(fourcc="ABC")
+
+
+def test_motion_threshold() -> None:
+    low = MotionSettings(sensitivity=1)
+    mid = MotionSettings(sensitivity=50)
+    high = MotionSettings(sensitivity=100)
+    assert low.pixel_threshold > mid.pixel_threshold > high.pixel_threshold
+    assert 5 <= high.pixel_threshold <= 80
+
+
+def test_recording_directory_is_relative() -> None:
+    assert RecordingSettings(directory="archive\\recordings").directory == "archive/recordings"
+    assert RecordingSettings(directory="/recordings/").directory == "recordings"
+    assert RecordingSettings(directory="").directory == ""
+    with pytest.raises(ValidationError):
+        RecordingSettings(directory="../outside")
+    with pytest.raises(ValidationError):
+        RecordingSettings(directory="a/../b")
+
+
+def test_security_whitelist_validation() -> None:
+    security = SecuritySettings(ip_whitelist=["192.168.1.0/24", " 10.0.0.5 ", "192.168.1.0/24"])
+    assert security.ip_whitelist == ["192.168.1.0/24", "10.0.0.5"]
+    with pytest.raises(ValidationError):
+        SecuritySettings(ip_whitelist=["not-an-ip"])
+
+
+def test_alert_requirements() -> None:
+    assert AlertSettings().telegram_enabled is False
+    with pytest.raises(ValidationError):
+        AlertSettings(telegram_enabled=True)
+    with pytest.raises(ValidationError):
+        AlertSettings(email_enabled=True, smtp_host="smtp.example.com")
+    with pytest.raises(ValidationError):
+        AlertSettings(smtp_to="not-an-email")
+    valid = AlertSettings(
+        email_enabled=True,
+        smtp_host="smtp.example.com",
+        smtp_from="camera@example.com",
+        smtp_to="a@example.com, b@example.com",
+    )
+    assert valid.smtp_to == "a@example.com, b@example.com"
+
+
+def test_ddns_requirements() -> None:
+    with pytest.raises(ValidationError):
+        DdnsSettings(enabled=True, provider="duckdns")
+    with pytest.raises(ValidationError):
+        DdnsSettings(enabled=True, provider="noip", domain="home.example.net")
+    with pytest.raises(ValidationError):
+        DdnsSettings(enabled=True, provider="custom", custom_url="https://dns.example.net/update")
+    valid = DdnsSettings(
+        enabled=True,
+        provider="custom",
+        custom_url="https://dns.example.net/update?ip={ip}&host={domain}",
+    )
+    assert valid.enabled is True
+
+
+def test_partial_update_and_persistence(settings_store: SettingsStore, database: Database) -> None:
+    settings_store.update({"camera": {"name": "Back Yard"}})
+    current = settings_store.get()
+    assert current.camera.name == "Back Yard"
+    assert current.camera.width == 1280
+
+    settings_store.update(
+        {
+            "recording": {"mode": "continuous", "segment_minutes": 5},
+            "motion": {"sensitivity": 70},
+        }
+    )
+    updated = settings_store.get()
+    assert updated.recording.mode == "continuous"
+    assert updated.recording.segment_minutes == 5
+    assert updated.motion.sensitivity == 70
+
+    reloaded = SettingsStore(database).get()
+    assert reloaded.camera.name == "Back Yard"
+    assert reloaded.recording.mode == "continuous"
+
+
+def test_invalid_update_keeps_previous_settings(settings_store: SettingsStore) -> None:
+    before = settings_store.get()
+    with pytest.raises(ValidationError):
+        settings_store.update({"recording": {"segment_minutes": 0}})
+    after = settings_store.get()
+    assert after.recording.segment_minutes == before.recording.segment_minutes
+
+
+def test_secret_masking_and_preservation(settings_store: SettingsStore) -> None:
+    settings_store.update(
+        {
+            "alerts": {
+                "telegram_token": "123456:secret-token",
+                "telegram_chat_id": "42",
+            },
+            "ddns": {"password": "ddns-secret"},
+        }
+    )
+    public = settings_store.public_dict()
+    assert public["settings"]["alerts"]["telegram_token"] == MASK
+    assert public["settings"]["ddns"]["password"] == MASK
+    assert public["secret_status"]["alerts.telegram_token"] is True
+    assert public["secret_status"]["ddns.password"] is True
+    assert public["secret_status"]["alerts.smtp_password"] is False
+    assert settings_store.get().alerts.telegram_token == "123456:secret-token"
+
+    settings_store.update(
+        {
+            "alerts": {"telegram_token": MASK},
+            "ddns": {"password": MASK},
+        }
+    )
+    assert settings_store.get().alerts.telegram_token == "123456:secret-token"
+    assert settings_store.get().ddns.password == "ddns-secret"
+
+
+def test_clear_secrets(settings_store: SettingsStore) -> None:
+    settings_store.update(
+        {
+            "alerts": {"telegram_token": "token", "telegram_chat_id": "42"},
+            "ddns": {"token": "duck-token"},
+        }
+    )
+    settings_store.update(
+        {
+            "clear_secrets": [
+                "alerts.telegram_token",
+                "ddns.token",
+            ]
+        }
+    )
+    current = settings_store.get()
+    assert current.alerts.telegram_token == ""
+    assert current.ddns.token == ""
+
+    with pytest.raises(ValueError):
+        settings_store.update({"clear_secrets": ["camera.name"]})
+    with pytest.raises(ValueError):
+        settings_store.update({"clear_secrets": "alerts.telegram_token"})
+
+
+def test_listener_receives_validated_copy(settings_store: SettingsStore) -> None:
+    received: list[RuntimeSettings] = []
+    settings_store.subscribe(received.append)
+    settings_store.update({"camera": {"name": "Driveway"}})
+    assert len(received) == 1
+    assert received[0].camera.name == "Driveway"
+    assert received[0] is not settings_store.get()
+
+    def failing_listener(_settings: RuntimeSettings) -> None:
+        raise RuntimeError("listener failure must not break the update")
+
+    settings_store.subscribe(failing_listener)
+    settings_store.update({"camera": {"name": "Side Gate"}})
+    assert settings_store.get().camera.name == "Side Gate"
+
+
+def test_payload_must_be_object(settings_store: SettingsStore) -> None:
+    with pytest.raises(ValueError):
+        settings_store.update([])  # type: ignore[arg-type]

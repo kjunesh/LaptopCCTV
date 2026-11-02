@@ -1,0 +1,226 @@
+# Hardware notes
+
+This page covers choosing and validating a laptop, webcam, microphone, storage
+and network for Laptop CCTV Server. The application is hardware-neutral, but
+USB bandwidth, driver behavior and Windows Session 0 have a large effect on
+reliability.
+
+## Laptop
+
+| Component | Minimum | Recommended |
+| --- | --- | --- |
+| OS | Windows 10 22H2 or Windows 11, 64-bit | Current Windows 11 |
+| CPU | Dual-core x86-64 | Quad-core with AVX2, 2018 or newer |
+| RAM | 4 GB | 8-16 GB |
+| Disk | 20 GB free plus recording space | SSD for OS/database, HDD or external USB 3 drive for recordings |
+| Network | 100 Mbit Ethernet or Wi-Fi 5 | Gigabit Ethernet |
+| Power | Stay plugged in | Disable sleep; use a UPS |
+
+The CPU does software H.264 encoding. A modern quad-core handles 720p at 15 fps
+comfortably; 1080p at 25 fps plus multiple viewers may use 30-60% of one core.
+Check **System → CPU** after a day of real use.
+
+### Power and thermal settings
+
+Run the laptop as an appliance:
+
+```powershell
+powercfg /change standby-timeout-ac 0
+powercfg /change hibernate-timeout-ac 0
+powercfg /change monitor-timeout-ac 10
+powercfg /change disk-timeout-ac 0
+```
+
+- Set the lid to **do nothing** when plugged in, or keep the laptop open with
+  ventilation.
+- Disable **Fast Startup** if the camera does not reopen after a shutdown:
+  Control Panel → Power Options → Choose what the power buttons do.
+- Do not put the laptop in a closed bag. Thermal throttling causes dropped
+  frames and camera timeouts.
+- A UPS prevents database corruption and half-written recordings during power
+  loss. SQLite is resilient, but sudden power loss can still leave stale rows.
+- Consider removing the battery from an old laptop only if the model supports
+  it; otherwise leave it as a built-in UPS.
+
+## Webcam
+
+- **Built-in webcam:** convenient, but often fixed-focus and mounted at a poor
+  angle. Test low-light performance.
+- **USB UVC webcam:** preferred. Look for manual focus, a privacy shutter and
+  Windows Hello-free drivers.
+- **Resolution:** 720p is the sweet spot for a laptop. 1080p is useful for a
+  doorway or license plates, but doubles encoding and storage cost.
+- **Frame rate:** 15 fps is enough for most security use. 25-30 fps helps with
+  fast movement but costs CPU and bandwidth.
+- **Field of view:** 70-90° covers a room; 100°+ distorts faces at the edges.
+- **Low light:** a small sensor produces noisy frames and false motion. Add
+  controlled lighting or choose a camera with a larger sensor; IR helps only if
+  you accept monochrome night video.
+- **Privacy:** use a shutter or unplug the camera when not needed. The app cannot
+  physically disable a camera.
+
+### USB bandwidth
+
+A single 1080p MJPG camera is usually fine on USB 3. Avoid:
+
+- unpowered hubs;
+- mixing a camera and an external recording drive on the same USB 2 controller;
+- long/thin cables;
+- several high-resolution cameras on one controller.
+
+If the camera drops frames or disappears, try another port (prefer rear USB 3
+ports directly on the laptop) and set `camera.fourcc` to `MJPG`. MJPG uses less
+USB bandwidth than uncompressed YUY2 at the same resolution.
+
+### Camera settings
+
+Start with:
+
+```json
+{
+  "camera": {
+    "source": "0",
+    "backend": "auto",
+    "width": 1280,
+    "height": 720,
+    "fps": 15,
+    "fourcc": "MJPG",
+    "stream_fps": 10,
+    "jpeg_quality": 70
+  }
+}
+```
+
+If the camera does not open:
+
+1. Close the Windows Camera app, Teams, Zoom and any browser tab using the
+   camera. Windows usually allows only one process to capture at a time.
+2. Try `backend: "dshow"` for older USB cameras and `backend: "msmf"` for modern
+   built-in cameras.
+3. Try `source: "1"` if another device occupies index 0.
+4. Check **System → Camera** for `online`, `error`, `frames_read` and
+   `reconnects`.
+5. Use `simulator` to confirm the rest of the pipeline while troubleshooting
+   hardware.
+
+Network cameras: set `source` to an RTSP URL such as
+`rtsp://user:pass@192.168.1.50:554/stream1`. Put credentials in the URL only on
+a trusted LAN; the URL is stored in the database and displayed in the settings
+API. Prefer a camera account limited to streaming. ONVIF discovery/PTZ is not
+implemented.
+
+## Microphone
+
+- Any Windows capture device works if `sounddevice` can open it.
+- A USB microphone or a webcam microphone is usually more reliable than a
+  laptop array with vendor audio effects.
+- Disable Windows audio enhancements and "allow applications to take exclusive
+  control" if capture fails.
+- Set the input level so normal speech peaks around -12 to -6 dBFS. Avoid
+  clipping; the app also offers -20 to +20 dB software gain.
+- Audio is mono 16 kHz. This is intentional for voice and keeps recordings
+  small; it is not hi-fi.
+- The live stream sends raw PCM over WebSocket, so audio adds about 32 KB/s per
+  listener (16 kHz × 2 bytes).
+- If the service cannot see the microphone, see
+  [SERVICE.md](SERVICE.md#service-account-and-session-0).
+
+Test with:
+
+```powershell
+.venv\Scripts\python.exe -m sounddevice
+```
+
+The command lists devices. Use the exact name or index in
+`audio.device`. The dashboard **Settings → Audio** also lists devices reported
+by the running process.
+
+## Storage
+
+### Sizing
+
+Motion mode with a 50 GB quota and 14-day retention is a sensible default.
+Continuous 720p at 15 fps typically uses 7-15 GB/day, so 14 days needs
+100-210 GB. Use the estimates in [RECORDING.md](RECORDING.md#storage-planning).
+
+- Keep the database on the internal SSD.
+- Put recordings on a separate physical disk if possible. Continuous writes and
+  playback on the same laptop drive cause contention.
+- External USB drives must not sleep. Disable selective suspend for the USB
+  root hub and set the drive's power policy to "Better performance" if needed.
+- NTFS is required for the data directory. Do not use a network share for
+  SQLite; recordings on a share are not supported by the path-safety checks.
+- Monitor free space under **System → Disk**. Retention keeps 1.5 GB free
+  minimum, but Windows updates and logs need room too.
+- Test a restore from backup before you rely on it.
+
+## Network
+
+- Prefer wired Ethernet for the laptop. Wi-Fi power saving can add latency and
+  drop WebSocket frames.
+- Give the laptop a DHCP reservation so the LAN URL is stable.
+- A 720p low-profile stream is roughly 0.3-0.8 Mbit/s; the high profile is
+  roughly 1-4 Mbit/s per viewer. Audio adds ~0.26 Mbit/s per listener.
+- Multiple viewers multiply outbound bandwidth; the hub drops stale frames
+  rather than buffering unboundedly.
+- For remote access, a VPN is better than exposing the dashboard. See
+  [REMOTE_ACCESS.md](REMOTE_ACCESS.md).
+- If the router uses CGNAT, port forwarding will not work; use a VPN or a
+  tunnel.
+
+## Windows service and Session 0
+
+This is the most common hardware surprise. Services run in Session 0 without an
+interactive desktop. Some camera/microphone drivers are session-bound and return
+no frames when opened by a service. Test both modes:
+
+```powershell
+# Console mode while signed in
+.\.venv\Scripts\python.exe backend\run.py
+
+# Service mode
+.\service\install_service.bat
+```
+
+If console works and service does not, the driver is session-bound. Options are
+a dedicated service account, a scheduled task at logon, an RTSP camera, or
+running the console app on a logged-in session. See
+[SERVICE.md](SERVICE.md#service-account-and-session-0).
+
+## Validation checklist
+
+Before relying on the installation:
+
+- [ ] Camera opens within 10 seconds and `frames_read` increases.
+- [ ] Live view runs for 30 minutes without freezing; CPU and memory are stable.
+- [ ] Audio is in sync in the live view and in a recorded MP4.
+- [ ] Motion at the far edge of the scene triggers an event at the chosen
+      sensitivity.
+- [ ] A recording plays in the browser **and** in VLC with audio.
+- [ ] A file survives a service restart and is still listed.
+- [ ] Retention deletes a test file past its age/quota.
+- [ ] Telegram/email test arrives with a real snapshot.
+- [ ] LAN access works from a phone; remote access works through the chosen
+      method.
+- [ ] The laptop survives a reboot and the service/dashboard returns without a
+      login.
+- [ ] Power loss during recording does not corrupt the database (stale rows are
+      marked failed; old files remain playable).
+- [ ] Backups restore on a clean machine.
+
+## Hardware troubleshooting quick table
+
+| Symptom | Likely cause | Try |
+| --- | --- | --- |
+| Camera not found | In use by another app, wrong index/backend | Close other apps, try `1`, `dshow`, `msmf` |
+| Low FPS / stutter | USB 2, Wi-Fi, CPU, YUY2 | Use MJPG, USB 3, wired Ethernet, lower resolution |
+| Green/pink frames | Driver/format issue | Change `fourcc` or backend; update driver |
+| Camera disappears after sleep | USB selective suspend | Disable USB power saving; prevent sleep |
+| No microphone | Device busy, privacy setting, Session 0 | Check Windows privacy, close apps, test console mode |
+| Audio drift | Device clock mismatch | Use a stable device; finalizer trims to `-shortest` |
+| Disk fills | Continuous mode, long retention, other data | Lower quota/retention, check snapshots/logs |
+| Recording choppy | Slow disk or CPU | Record to another disk, lower FPS/resolution |
+| WebSocket disconnects | Wi-Fi roaming, proxy timeout | Wired connection, proxy read timeout, reconnect log |
+| Remote video freezes | Upload bandwidth or proxy buffering | Lower profile, disable proxy buffering, check uplink |
+
+For software-level issues see [TROUBLESHOOTING.md](TROUBLESHOOTING.md).

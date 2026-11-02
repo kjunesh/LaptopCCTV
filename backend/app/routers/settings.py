@@ -1,0 +1,125 @@
+"""Runtime settings, camera controls and configuration tests."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
+
+from ..audio import AudioManager
+from ..security import AuthContext, require_admin, require_admin_csrf
+from ..utils import find_ffmpeg
+from .common import audit_action, get_services
+
+LOG = logging.getLogger("laptopcctv.api.settings")
+router = APIRouter(tags=["settings"])
+
+
+def _validation_detail(exc: ValidationError) -> str:
+    messages: list[str] = []
+    for error in exc.errors():
+        location = ".".join(str(part) for part in error.get("loc", ()) if part != "body")
+        message = str(error.get("msg", "invalid value")).replace("Value error, ", "")
+        messages.append(f"{location or 'settings'}: {message}")
+    return "; ".join(messages) or "Invalid settings"
+
+
+@router.get("/api/settings")
+def get_settings(
+    request: Request, _user: AuthContext = Depends(require_admin)
+) -> dict[str, Any]:
+    services = get_services(request)
+    data = services.settings.public_dict()
+    startup = services.startup
+    data["startup"] = {
+        "host": startup.host,
+        "port": startup.port,
+        "tls_enabled": startup.tls.enabled,
+        "certfile": startup.tls.certfile,
+        "keyfile": startup.tls.keyfile,
+        "public_url": startup.public_url,
+        "trust_proxy": startup.trust_proxy,
+        "allowed_hosts": startup.allowed_hosts,
+        "config_path": str(services.paths.startup_config),
+        "data_dir": str(services.paths.data_dir),
+    }
+    data["status"] = {
+        "camera": services.camera.status(),
+        "audio": services.audio.status(),
+        "ffmpeg": find_ffmpeg() or "",
+        "audio_devices": AudioManager.list_devices(),
+    }
+    data["options"] = {
+        "camera_backends": ["auto", "dshow", "msmf", "any"],
+        "resolutions": [
+            {"label": "640 x 480 (VGA)", "width": 640, "height": 480},
+            {"label": "1280 x 720 (HD)", "width": 1280, "height": 720},
+            {"label": "1920 x 1080 (Full HD)", "width": 1920, "height": 1080},
+            {"label": "2560 x 1440 (QHD)", "width": 2560, "height": 1440},
+        ],
+        "recording_modes": ["off", "motion", "continuous"],
+        "ddns_providers": ["duckdns", "noip", "custom"],
+        "smtp_security": ["starttls", "ssl", "none"],
+    }
+    return data
+
+
+@router.put("/api/settings")
+def update_settings(
+    request: Request,
+    payload: dict[str, Any] = Body(...),
+    _user: AuthContext = Depends(require_admin_csrf),
+) -> dict[str, Any]:
+    services = get_services(request)
+    try:
+        services.settings.update(payload)
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=_validation_detail(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        LOG.exception("Failed to update settings")
+        raise HTTPException(status_code=500, detail=f"Could not save settings: {exc}") from exc
+    changed = sorted(key for key in payload.keys() if key not in {"clear_secrets"})
+    audit_action(request, "settings.updated", f"Changed sections: {', '.join(changed) or 'none'}")
+    result = services.settings.public_dict()
+    result["ok"] = True
+    return result
+
+
+@router.post("/api/camera/restart")
+def restart_camera(
+    request: Request, _user: AuthContext = Depends(require_admin_csrf)
+) -> dict[str, Any]:
+    services = get_services(request)
+    services.camera.restart()
+    audit_action(request, "camera.restart", "Camera pipeline restarted by administrator")
+    return {"ok": True, "message": "Camera restart requested"}
+
+
+@router.post("/api/settings/test-alert")
+async def test_alert(
+    request: Request,
+    payload: dict[str, Any] = Body(...),
+    _user: AuthContext = Depends(require_admin_csrf),
+) -> dict[str, Any]:
+    services = get_services(request)
+    channel = str(payload.get("channel", "")).strip()
+    if channel not in {"telegram", "email"}:
+        raise HTTPException(status_code=400, detail="channel must be 'telegram' or 'email'")
+    ok, detail = await run_in_threadpool(services.alerts.send_test, channel)
+    audit_action(request, "alert.test", f"{channel}: {'success' if ok else 'failure'}")
+    return {"ok": ok, "channel": channel, "message": detail}
+
+
+@router.post("/api/ddns/update")
+async def ddns_update(
+    request: Request, _user: AuthContext = Depends(require_admin_csrf)
+) -> dict[str, Any]:
+    services = get_services(request)
+    ok, detail = await run_in_threadpool(services.ddns.update_now, True)
+    audit_action(request, "ddns.update", f"{'success' if ok else 'failure'}: {detail[:200]}")
+    return {"ok": ok, "message": detail, "status": services.ddns.status()}

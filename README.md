@@ -1,0 +1,297 @@
+# Laptop CCTV Server
+
+Turn a Windows 10/11 laptop with a built-in or USB webcam into a private,
+always-on CCTV camera. Laptop CCTV Server provides a low-latency live view with
+synchronized audio, local recording, motion alerts, a responsive web dashboard,
+and a Windows service that starts at boot without a signed-in user.
+
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?logo=windows&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)
+
+> **Status:** Version 1.0.0. The application, dashboard, recording pipeline,
+> WebSocket A/V, Windows service host and installer sources are included. The
+> camera pipeline was validated with the built-in simulator and a real
+> microphone; validate webcam access on your target laptop, especially when
+> running as a Windows service (see [Session 0](#known-limitations)).
+
+## Features
+
+- **Live view** – timestamped JPEG frames over WebSocket with a jitter buffer,
+  optional 16 kHz PCM audio, profile switching (`hi` / `lo`) and an MJPEG
+  fallback for external players.
+- **Recording** – continuous or motion-triggered H.264/AAC MP4 files with
+  post-roll, thumbnails, snapshots and event links. Uses the bundled
+  `imageio-ffmpeg` binary and falls back to OpenCV when ffmpeg is unavailable.
+- **Motion detection** – adjustable sensitivity, minimum area, cooldown,
+  consecutive-frame confirmation and optional saved snapshots.
+- **Dashboard** – dark, responsive Bootstrap 5 UI with Live View, Recordings,
+  Motion Events, Settings, Users, Logs and System pages.
+- **Security** – bcrypt password hashing, database-backed sessions, HttpOnly
+  cookies, CSRF protection, login rate limiting, optional IP/CIDR allow-list,
+  first-run setup token, security headers and TLS support.
+- **Alerts** – optional Telegram and SMTP email notifications with snapshots.
+- **Remote access** – LAN URLs, public IP discovery, QR code, DuckDNS/No-IP/
+  custom DDNS and optional TLS certificates.
+- **Monitoring** – CPU, process, memory, disk, network throughput, camera
+  health, audio state, recorder queue, viewer count, uptime and storage use.
+- **Windows service** – automatic startup at boot, restart-on-failure and
+  install/remove/start/stop scripts.
+- **Installer** – Inno Setup script with Python/dependency provisioning,
+  service registration, firewall rule, shortcuts, first-run wizard launch and
+  silent install support.
+
+## Requirements
+
+| Component | Requirement |
+| --- | --- |
+| Operating system | Windows 10 or Windows 11, 64-bit |
+| Python | 3.12.x, 64-bit |
+| Camera | Built-in webcam or USB UVC camera (DirectShow/MSMF) |
+| Microphone | Optional; any Windows capture device |
+| Disk | ~1 GB for the app and dependencies, plus recording space |
+| Browser | Current Chrome, Edge, Firefox or Safari |
+
+The code is kept compatible with Python 3.12 even when a newer interpreter is
+used for development. The installer targets Python 3.12 because that is the
+tested runtime for the bundled dependencies.
+
+## Quick start (development)
+
+```powershell
+cd LaptopCCTV
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r backend\requirements.txt
+
+# Optional: use the built-in simulator when no webcam is available.
+python backend\manage.py set-json '{"camera":{"source":"simulator"}}'
+
+python backend\run.py
+```
+
+Open <http://127.0.0.1:8080/>. On first run the setup wizard asks for the token
+stored at `config\setup_token.txt` (or the `data_dir` equivalent). Create the
+administrator account, then sign in.
+
+Useful console options:
+
+```powershell
+python backend\run.py --host 0.0.0.0 --port 8080
+python backend\run.py --config config\config.json --log-level debug
+python backend\run.py --print-url
+```
+
+The default camera source is `0` (the first DirectShow/MSMF camera). Change it
+in **Settings → Camera**, or set `camera.source` to an RTSP/HTTP URL or
+`simulator` with `backend\manage.py`.
+
+## Install as a Windows service
+
+```powershell
+# From an elevated prompt after creating .venv and installing dependencies:
+.\service\install_service.bat
+
+# Or build and run the installer:
+.\installer\build_installer.ps1 -Bundle
+dist\LaptopCCTV-Setup-1.0.0.exe
+```
+
+If PowerShell blocks local scripts with *"running scripts is disabled on this
+system"*, use the CMD wrapper instead (it bypasses the policy only for this
+build):
+
+```bat
+installer\build_installer.cmd -Bundle
+```
+
+The offline build in `dist\` includes Python 3.12.10 and 34 wheels. Verify it
+with `Get-FileHash dist\LaptopCCTV-Setup-1.0.0.exe -Algorithm SHA256`; the
+expected checksum is recorded in `dist\SHA256SUMS.txt`.
+
+The installer places the application in `C:\Program Files\LaptopCCTV`, stores
+data in `C:\ProgramData\LaptopCCTV`, creates the `LaptopCCTV` service, opens the
+firewall for private networks, creates shortcuts and opens the setup wizard.
+See [docs/INSTALL.md](docs/INSTALL.md) and [installer/README.md](installer/README.md).
+
+Silent install:
+
+```bat
+LaptopCCTV-Setup-1.0.0.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="desktopicon,firewall"
+```
+
+## First-run checklist
+
+1. Sign in at `http://127.0.0.1:8080/` and change the setup password if needed.
+2. Open **Settings → Camera** and confirm the camera source and resolution.
+3. Open **Settings → Audio** and choose the microphone. Enable recording/live
+   audio only if you need it.
+4. Set the recording mode (**off**, **motion** or **continuous**), segment
+   length, retention period and storage cap.
+5. Configure the motion sensitivity and test it with the live view.
+6. Configure alert channels and use **Send test**.
+7. For remote access, set up DDNS/port forwarding **or** use a VPN. HTTPS is
+   strongly recommended outside a trusted LAN.
+8. Check **System** for disk space, ffmpeg status and service health.
+
+## How it works
+
+```text
+Browser (dashboard / WebSocket) ── HTTPS ── FastAPI + uvicorn
+                                                │
+                         ┌──────────────────────┼──────────────────────┐
+                         │                      │                      │
+                   CameraManager            AudioManager          Recorder
+                    (OpenCV)               (sounddevice)        (ffmpeg MP4)
+                         │                      │                      │
+                    motion detector        live PCM              retention
+                         │                      │                      │
+                    MotionEvent  ────────  LiveHub  ───────────  SQLite DB
+                         │                      │                      │
+                    AlertService           WebSocket              media files
+```
+
+- The camera thread captures frames and publishes JPEG frames to the live hub,
+  recorder and motion detector.
+- Audio capture is optional. The recorder writes a WAV sidecar; the finalizer
+  muxes it into the MP4 as AAC with ffmpeg.
+- SQLite stores users, sessions, settings, recordings, motion events, login
+  attempts and audit logs. Files stay on local disk.
+- The Windows service runs the same app in-process with uvicorn, without a
+  console window.
+
+## Project layout
+
+```text
+LaptopCCTV/
+├─ backend/
+│  ├─ app/                 FastAPI app, camera/audio/recording, security, routers
+│  ├─ run.py               Console / service entry point
+│  ├─ manage.py            CLI administration
+│  ├─ requirements.txt     Runtime + test dependencies
+│  └─ requirements-runtime.txt
+├─ frontend/
+│  ├─ templates/           Jinja2 shells (login, setup, app, error)
+│  └─ static/              CSS, JS, vendored Bootstrap/Icons, favicon
+├─ database/               SQLite database (runtime) + schema.sql
+├─ recordings/             Recorded MP4 files (runtime)
+├─ snapshots/              Motion snapshots (runtime)
+├─ logs/                   Rotating application logs (runtime)
+├─ service/                Windows service host + service batch files
+├─ installer/              Inno Setup script, build helper, post-install scripts
+├─ config/                 config.json (runtime) + config.json.example
+├─ docs/                   Installation, configuration, security, API, service docs
+└─ tests/                  pytest unit and API integration tests
+```
+
+Paths are derived from `data_dir` in `config/config.json`, so production can
+keep code under Program Files and data under ProgramData. `recording.directory`
+must be a relative path under the data directory; media serving and deletion
+remain inside that root.
+
+## Configuration
+
+Startup-only values live in `config/config.json`:
+
+```json
+{
+  "host": "0.0.0.0",
+  "port": 8080,
+  "data_dir": "C:\\ProgramData\\LaptopCCTV",
+  "log_level": "INFO",
+  "trust_proxy": false,
+  "public_url": "",
+  "allowed_hosts": ["*"],
+  "tls": { "enabled": false, "certfile": "", "keyfile": "" }
+}
+```
+
+Everything else is validated JSON in SQLite and managed from **Settings**:
+camera resolution/fps/JPEG quality, audio device, recording mode/retention,
+motion sensitivity, IP allow-list, session lifetime, Telegram/email alerts and
+DDNS. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for every field.
+
+Environment overrides use the `LAPTOP_CCTV_` prefix: `HOST`, `PORT`, `DATA_DIR`,
+`DATABASE_URL`, `LOG_LEVEL`, `PUBLIC_URL`, `TRUST_PROXY`, `TLS_ENABLED`,
+`TLS_CERT`, `TLS_KEY` and `ALLOWED_HOSTS`.
+
+## Security
+
+- Change the default ports/passwords and use HTTPS for any non-LAN access.
+- Keep the setup token private; it is deleted after the first administrator is
+  created.
+- Restrict **Settings → Security → IP allow-list** to trusted LAN ranges when
+  possible. Loopback is always allowed for recovery.
+- Use a VPN (WireGuard/Tailscale) instead of exposing the service directly to
+  the internet when you can.
+- Back up `C:\ProgramData\LaptopCCTV` (database + recordings + snapshots) before
+  upgrades. See [docs/SECURITY.md](docs/SECURITY.md) and
+  [docs/REMOTE_ACCESS.md](docs/REMOTE_ACCESS.md).
+
+## CLI administration
+
+```powershell
+python backend\manage.py info
+python backend\manage.py setup-token
+python backend\manage.py create-user admin --role admin
+python backend\manage.py reset-password admin
+python backend\manage.py set-json '{"camera":{"source":"1"}}'
+python backend\manage.py cleanup
+```
+
+## Testing
+
+```powershell
+# Unit + API integration tests (temporary data dir and simulator)
+.\.venv\Scripts\python.exe -m pytest -q
+
+# End-to-end smoke tests against a running server
+.\.venv\Scripts\python.exe backend\run.py --host 127.0.0.1 --port 8099 --no-access-log
+.\.venv\Scripts\python.exe scripts\smoke_test.py http://127.0.0.1:8099
+.\.venv\Scripts\python.exe scripts\ws_smoke.py http://127.0.0.1:8099
+```
+
+The smoke tests create a `smokeadmin` account on a fresh database. Use them only
+on a disposable test instance.
+
+## API
+
+Interactive OpenAPI docs are disabled by default. Start with
+`LAPTOP_CCTV_DOCS=1` to expose `/api/docs`, or read
+[docs/API.md](docs/API.md) for the endpoint list and WebSocket protocol.
+
+## Known limitations
+
+- **Session 0 camera access:** Windows services run in Session 0, which does
+  not have the interactive desktop. Some webcam/microphone drivers still work;
+  others do not. If your hardware is session-bound, run the console version
+  while logged in, or install the service under a dedicated account with the
+  right privileges. This is a Windows/driver limitation, not an application
+  bug. See [docs/SERVICE.md](docs/SERVICE.md).
+- **Physical hardware:** the end-to-end pipeline was validated with the
+  simulator and a real microphone on the build machine. Test your exact webcam,
+  USB bandwidth and driver before relying on it for security.
+- **HTTPS certificates:** the app serves a certificate you provide. It does not
+  automatically obtain Let's Encrypt certificates. Use a reverse proxy or
+  `win-acme` if you need automatic renewal.
+- **Single camera:** the schema and UI are camera-aware, but the current
+  capture pipeline runs one camera source at a time.
+- **ONVIF:** not implemented; RTSP/HTTP sources are supported as camera input.
+
+## Documentation
+
+- [Installation](docs/INSTALL.md)
+- [Configuration](docs/CONFIGURATION.md)
+- [Windows service](docs/SERVICE.md)
+- [Security](docs/SECURITY.md)
+- [Remote access, DDNS and HTTPS](docs/REMOTE_ACCESS.md)
+- [Recording and retention](docs/RECORDING.md)
+- [Alerts](docs/ALERTS.md)
+- [API and WebSocket protocol](docs/API.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Hardware notes](docs/HARDWARE.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md)
+
+## Version
+
+Laptop CCTV Server 1.0.0 · built for Windows 10/11 · Python 3.12.

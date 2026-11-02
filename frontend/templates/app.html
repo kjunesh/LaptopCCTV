@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <meta name="theme-color" content="#0b0f16">
+  <title>{{ page_title }} · Laptop CCTV Server</title>
+  <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/vendor/bootstrap/bootstrap.min.css">
+  <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="/static/css/app.css">
+  <script src="/static/js/theme-init.js"></script>
+</head>
+<body class="app-page"
+      data-page="{{ page }}"
+      data-user="{{ user.username }}"
+      data-role="{{ user.role }}"
+      data-user-id="{{ user.id }}"
+      data-version="{{ version }}"
+      data-public-url="{{ public_url or '' }}">
+
+  <div class="app-backdrop" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+  <aside class="app-sidebar" id="appSidebar">
+    <div class="sidebar-brand">
+      <img src="/static/img/favicon.svg" width="38" height="38" alt="">
+      <div>
+        <div class="sidebar-name">Laptop CCTV</div>
+        <div class="sidebar-sub">Security server</div>
+      </div>
+      <button class="btn btn-icon sidebar-close d-lg-none" type="button" id="sidebarClose" aria-label="Close menu">
+        <i class="bi bi-x-lg"></i>
+      </button>
+    </div>
+
+    <nav class="sidebar-nav" aria-label="Main navigation">
+      <div class="sidebar-label">Monitor</div>
+      {% for item in nav_items %}
+        {% if item.page == 'settings' %}<div class="sidebar-label mt-3">Administration</div>{% endif %}
+        <a class="sidebar-link{% if page == item.page %} active{% endif %}" href="{{ item.path }}" {% if page == item.page %}aria-current="page"{% endif %}>
+          <i class="bi {{ item.icon }}"></i>
+          <span>{{ item.label }}</span>
+          {% if item.page == 'dashboard' %}<span class="nav-live-dot" id="navLiveDot" title="Camera status"></span>{% endif %}
+        </a>
+      {% endfor %}
+    </nav>
+
+    <div class="sidebar-footer">
+      <div class="sidebar-user">
+        <div class="avatar">{{ user.username[0]|upper }}</div>
+        <div class="min-w-0">
+          <div class="sidebar-user-name text-truncate">{{ user.username }}</div>
+          <div class="sidebar-user-role">{{ user.role }}</div>
+        </div>
+        <button class="btn btn-icon ms-auto" type="button" id="themeToggle" title="Toggle light/dark theme" aria-label="Toggle theme">
+          <i class="bi bi-moon-stars"></i>
+        </button>
+      </div>
+      <div class="sidebar-version">
+        <span>v{{ version }}</span>
+        <span class="status-dot status-dot-ok" title="Server running"></span>
+      </div>
+    </div>
+  </aside>
+
+  <div class="app-main">
+    <header class="app-topbar">
+      <button class="btn btn-icon d-lg-none" type="button" id="sidebarOpen" aria-label="Open menu">
+        <i class="bi bi-list"></i>
+      </button>
+      <div class="topbar-title">
+        <span class="topbar-eyebrow">Laptop CCTV Server</span>
+        <h1>{{ page_title }}</h1>
+      </div>
+      <div class="topbar-actions">
+        <div class="topbar-status" id="topbarStatus">
+          <span class="status-dot status-dot-muted" id="topbarStatusDot"></span>
+          <span id="topbarStatusText">Connecting…</span>
+        </div>
+        <button class="btn btn-icon" type="button" id="topbarRefresh" title="Refresh" aria-label="Refresh">
+          <i class="bi bi-arrow-clockwise"></i>
+        </button>
+        <div class="dropdown">
+          <button class="btn btn-user dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+            <span class="avatar avatar-sm">{{ user.username[0]|upper }}</span>
+            <span class="d-none d-sm-inline">{{ user.username }}</span>
+          </button>
+          <ul class="dropdown-menu dropdown-menu-end">
+            <li><h6 class="dropdown-header">{{ user.username }} · {{ user.role }}</h6></li>
+            <li><button class="dropdown-item" type="button" data-bs-toggle="modal" data-bs-target="#passwordModal"><i class="bi bi-key me-2"></i>Change password</button></li>
+            <li><hr class="dropdown-divider"></li>
+            <li><button class="dropdown-item text-danger" type="button" id="logoutButton"><i class="bi bi-box-arrow-right me-2"></i>Sign out</button></li>
+          </ul>
+        </div>
+      </div>
+    </header>
+
+    <main class="app-content" id="pageContent">
+      <div class="page-loading">
+        <div class="spinner-border text-primary" role="status"></div>
+        <p>Loading {{ page_title|lower }}…</p>
+      </div>
+    </main>
+
+    <footer class="app-footer">
+      <span>Laptop CCTV Server v{{ version }}</span>
+      <span class="d-none d-md-inline">Local recording · private by design</span>
+      <span id="footerClock"></span>
+    </footer>
+  </div>
+
+  <div class="toast-stack" id="toastStack" aria-live="polite" aria-atomic="true"></div>
+  <div id="modalRoot"></div>
+
+  <div class="modal fade" id="passwordModal" tabindex="-1" aria-labelledby="passwordModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content">
+        <form id="passwordForm">
+          <div class="modal-header">
+            <h2 class="modal-title fs-5" id="passwordModalLabel">Change password</h2>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body vstack gap-3">
+            <div id="passwordAlert" class="alert alert-danger py-2 d-none"></div>
+            <div>
+              <label class="form-label" for="currentPassword">Current password</label>
+              <input class="form-control" id="currentPassword" type="password" autocomplete="current-password" required>
+            </div>
+            <div>
+              <label class="form-label" for="newPassword">New password</label>
+              <input class="form-control" id="newPassword" type="password" autocomplete="new-password" minlength="10" required>
+              <div class="form-text">At least 10 characters with a letter and a number.</div>
+            </div>
+            <div>
+              <label class="form-label" for="confirmPassword">Confirm new password</label>
+              <input class="form-control" id="confirmPassword" type="password" autocomplete="new-password" required>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-ghost" data-bs-dismiss="modal">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="passwordSubmit">Update password</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/vendor/bootstrap/bootstrap.bundle.min.js" defer></script>
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

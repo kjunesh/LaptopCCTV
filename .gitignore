@@ -1,0 +1,56 @@
+# ---------------------------------------------------------------------------
+# Laptop CCTV Server
+# ---------------------------------------------------------------------------
+
+# Python bytecode and test/type-check caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Local startup configuration and secrets
+/config/config.json
+/config/setup_token.txt
+/config/tls/
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Runtime data
+/database/*.db
+/database/*.db-*
+/database/*.sqlite
+/database/*.sqlite3
+/database/*.journal
+/recordings/
+/snapshots/
+/logs/
+/temp/
+/data/
+*.log
+
+# Installer build inputs, bundled runtimes and build output
+/installer/build/
+/dist/
+
+# Editor and OS files
+.vscode/
+.idea/
+*.swp
+*~
+Thumbs.db
+Desktop.ini
+.DS_Store

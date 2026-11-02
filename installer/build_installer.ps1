@@ -1,0 +1,149 @@
+# Laptop CCTV Server - installer build helper
+#
+# Examples:
+#   .\installer\build_installer.ps1                 # online dependency install at setup time
+#   .\installer\build_installer.ps1 -Bundle         # include Python 3.12 + wheels (offline install)
+#   .\installer\build_installer.ps1 -Bundle -Clean  # rebuild the dependency bundle
+#
+# Requirements:
+#   * Inno Setup 6.3+ (https://jrsoftware.org/isdl.php)
+#   * Python 3.12 virtual environment at .venv (for pytest and pip download)
+
+[CmdletBinding()]
+param(
+    [string]$OutputDir = "",
+    [switch]$Bundle,
+    [switch]$Clean,
+    [switch]$NoDownload,
+    [switch]$SkipTests,
+    [string]$PythonVersion = "3.12.10",
+    [string]$InnoCompiler = ""
+)
+
+$ErrorActionPreference = "Stop"
+$ProjectRoot = Split-Path -Parent $PSScriptRoot
+$InstallerDir = $PSScriptRoot
+$BuildDir = Join-Path $InstallerDir "build"
+$WheelsDir = Join-Path $BuildDir "wheels"
+$PythonInstaller = Join-Path $BuildDir "python-$PythonVersion-amd64.exe"
+if (-not $OutputDir) {
+    $OutputDir = Join-Path $ProjectRoot "dist"
+}
+
+function Write-Step {
+    param([string]$Message)
+    Write-Host ""
+    Write-Host "==> $Message" -ForegroundColor Cyan
+}
+
+function Find-InnoCompiler {
+    if ($InnoCompiler) {
+        if (Test-Path -LiteralPath $InnoCompiler) { return (Resolve-Path -LiteralPath $InnoCompiler).Path }
+        throw "ISCC.exe not found at $InnoCompiler"
+    }
+    $candidates = @(
+        (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe"),
+        (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
+        (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe")
+    )
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate) { return (Resolve-Path -LiteralPath $candidate).Path }
+    }
+    $command = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    if ($command -and $command.Source) { return $command.Source }
+    throw "Inno Setup 6 compiler (ISCC.exe) was not found. Install it from https://jrsoftware.org/isdl.php or pass -InnoCompiler."
+}
+
+function Invoke-Checked {
+    param([string]$FilePath, [string[]]$Arguments, [string]$Description)
+    Write-Step $Description
+    & $FilePath @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Description failed with exit code $LASTEXITCODE"
+    }
+}
+
+Write-Host "Laptop CCTV Server installer build" -ForegroundColor Green
+Write-Host "Project root: $ProjectRoot"
+
+if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot "backend\run.py"))) {
+    throw "backend\run.py was not found. Run this script from the LaptopCCTV project."
+}
+if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot "frontend\templates\app.html"))) {
+    throw "frontend\templates\app.html was not found."
+}
+
+$python = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
+if (-not (Test-Path -LiteralPath $python)) {
+    $python = (Get-Command python -ErrorAction SilentlyContinue).Source
+}
+if (-not $python) {
+    throw "Python was not found. Create .venv with backend\requirements.txt."
+}
+
+if (-not $SkipTests) {
+    Invoke-Checked -FilePath $python -Description "Running tests" -Arguments @("-m", "pytest", "-q")
+}
+
+New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+
+if ($Bundle) {
+    New-Item -ItemType Directory -Force -Path $BuildDir | Out-Null
+    if ($Clean) {
+        Write-Step "Cleaning dependency bundle"
+        if (Test-Path -LiteralPath $WheelsDir) { Remove-Item -LiteralPath $WheelsDir -Recurse -Force }
+        if (Test-Path -LiteralPath $PythonInstaller) { Remove-Item -LiteralPath $PythonInstaller -Force }
+    }
+    if (-not $NoDownload) {
+        if (-not (Test-Path -LiteralPath $PythonInstaller)) {
+            $url = "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-amd64.exe"
+            Write-Step "Downloading Python $PythonVersion"
+            [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $PythonInstaller
+        } else {
+            Write-Host "Using existing $PythonInstaller"
+        }
+        New-Item -ItemType Directory -Force -Path $WheelsDir | Out-Null
+        Invoke-Checked -FilePath $python -Description "Downloading Windows wheels for Python 3.12" -Arguments @(
+            "-m", "pip", "download",
+            "--disable-pip-version-check",
+            "--only-binary=:all:",
+            "--python-version", "3.12",
+            "--implementation", "cp",
+            "--abi", "cp312",
+            "--platform", "win_amd64",
+            "-d", $WheelsDir,
+            "-r", (Join-Path $ProjectRoot "backend\requirements-runtime.txt")
+        )
+    } else {
+        Write-Host "NoDownload specified; using existing bundle files only."
+    }
+    if (-not (Test-Path -LiteralPath $PythonInstaller)) {
+        throw "Bundled Python installer is missing: $PythonInstaller"
+    }
+    $wheelCount = @(Get-ChildItem -LiteralPath $WheelsDir -Filter *.whl -ErrorAction SilentlyContinue).Count
+    if ($wheelCount -eq 0) {
+        throw "No wheels were found in $WheelsDir. Run without -NoDownload or download wheels first."
+    }
+    Write-Host "Bundled Python: $PythonInstaller"
+    Write-Host "Bundled wheels: $wheelCount files in $WheelsDir"
+}
+
+$iscc = Find-InnoCompiler
+Write-Step "Compiling installer with $iscc"
+& $iscc "/Qp" "/DSourceRoot=$ProjectRoot" "/DOutputDir=$OutputDir" (Join-Path $InstallerDir "LaptopCCTV.iss")
+if ($LASTEXITCODE -ne 0) {
+    throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
+}
+
+$setup = Join-Path $OutputDir "LaptopCCTV-Setup-1.0.0.exe"
+if (-not (Test-Path -LiteralPath $setup)) {
+    $setup = Get-ChildItem -LiteralPath $OutputDir -Filter "LaptopCCTV-Setup-*.exe" |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+}
+if (-not $setup) {
+    throw "The installer was not produced in $OutputDir"
+}
+$size = [math]::Round((Get-Item -LiteralPath $setup).Length / 1MB, 1)
+Write-Host ""
+Write-Host "Installer ready: $setup ($size MB)" -ForegroundColor Green

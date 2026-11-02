@@ -1,0 +1,829 @@
+/* Administrator settings: camera, audio, recording, motion, security, alerts, DDNS, server. */
+
+function byId(id) {
+  return document.getElementById(id);
+}
+
+function pathId(path) {
+  return `set_${path.replace(/[^a-zA-Z0-9]/g, "_")}`;
+}
+
+function getPath(object, path) {
+  return path.split(".").reduce((current, part) => (current && typeof current === "object" ? current[part] : undefined), object);
+}
+
+function setPath(object, path, value) {
+  const parts = path.split(".");
+  let current = object;
+  for (const part of parts.slice(0, -1)) {
+    if (!current[part] || typeof current[part] !== "object") current[part] = {};
+    current = current[part];
+  }
+  current[parts[parts.length - 1]] = value;
+}
+
+function numField(path, label, min, max, step, help = "", type = "int", col = "col-sm-6 col-xl-4") {
+  const id = pathId(path);
+  return `<div class="${col}">
+    <label class="form-label" for="${id}">${label}</label>
+    <input class="form-control" id="${id}" type="number" data-setting="${path}" data-type="${type}" min="${min}" max="${max}" step="${step}">
+    ${help ? `<div class="form-text">${help}</div>` : ""}
+  </div>`;
+}
+
+function textField(path, label, help = "", placeholder = "", col = "col-sm-6 col-xl-4", type = "text") {
+  const id = pathId(path);
+  return `<div class="${col}">
+    <label class="form-label" for="${id}">${label}</label>
+    <input class="form-control" id="${id}" type="${type}" data-setting="${path}" data-type="str" placeholder="${placeholder}" autocomplete="off" spellcheck="false">
+    ${help ? `<div class="form-text">${help}</div>` : ""}
+  </div>`;
+}
+
+function selectField(path, label, options, help = "", col = "col-sm-6 col-xl-4") {
+  const id = pathId(path);
+  return `<div class="${col}">
+    <label class="form-label" for="${id}">${label}</label>
+    <select class="form-select" id="${id}" data-setting="${path}" data-type="str">
+      ${options.map((option) => `<option value="${option.value}">${option.label}</option>`).join("")}
+    </select>
+    ${help ? `<div class="form-text">${help}</div>` : ""}
+  </div>`;
+}
+
+function checkField(path, label, help = "", col = "col-sm-6 col-xl-4") {
+  const id = pathId(path);
+  return `<div class="${col}">
+    <div class="form-check form-switch mt-4 pt-1">
+      <input class="form-check-input" id="${id}" type="checkbox" role="switch" data-setting="${path}" data-type="bool">
+      <label class="form-check-label" for="${id}">${label}</label>
+    </div>
+    ${help ? `<div class="form-text">${help}</div>` : ""}
+  </div>`;
+}
+
+function rangeField(path, label, min, max, step, help = "", col = "col-sm-6 col-xl-4") {
+  const id = pathId(path);
+  return `<div class="${col}">
+    <label class="form-label" for="${id}">${label}</label>
+    <div class="d-flex align-items-center gap-2">
+      <input class="form-range flex-grow-1" id="${id}" type="range" data-setting="${path}" data-type="int" min="${min}" max="${max}" step="${step}">
+      <span class="range-value" id="${id}_value">—</span>
+    </div>
+    ${help ? `<div class="form-text">${help}</div>` : ""}
+  </div>`;
+}
+
+function secretField(path, label, help = "") {
+  const id = pathId(path);
+  return `<div class="col-md-6">
+    <label class="form-label" for="${id}">${label}</label>
+    <div class="secret-row">
+      <input class="form-control" id="${id}" type="password" data-setting="${path}" data-secret="1" autocomplete="new-password" spellcheck="false" placeholder="Not configured">
+      <button class="btn btn-ghost btn-sm clear-secret" type="button" data-secret-clear="${path}">Clear</button>
+    </div>
+    <div class="form-text"><span class="badge-soft muted" data-secret-badge="${path}">Not configured</span> ${help}</div>
+  </div>`;
+}
+
+function textareaField(path, label, help = "", rows = 4, col = "col-12") {
+  const id = pathId(path);
+  return `<div class="${col}">
+    <label class="form-label" for="${id}">${label}</label>
+    <textarea class="form-control" id="${id}" rows="${rows}" data-setting="${path}" data-type="list" spellcheck="false"></textarea>
+    ${help ? `<div class="form-text">${help}</div>` : ""}
+  </div>`;
+}
+
+function readonlyItem(label, value) {
+  return `<div class="readonly-item"><div class="label">${label}</div><div class="value">${value}</div></div>`;
+}
+
+export async function init(ctx) {
+  const content = byId("pageContent");
+  let mask = "********";
+  let secretStatus = {};
+  let loading = true;
+  let dirty = false;
+  let ffmpegPath = "";
+
+  content.innerHTML = `
+    <section class="page-head">
+      <div>
+        <h2>Settings</h2>
+        <p>Changes are validated and applied to the camera, recorder and services immediately.</p>
+      </div>
+      <div class="head-actions">
+        <a class="btn btn-ghost" href="/system"><i class="bi bi-cpu me-2"></i>System information</a>
+      </div>
+    </section>
+
+    <form id="settingsForm" novalidate>
+      <div class="settings-layout">
+        <nav class="settings-nav panel" aria-label="Settings sections">
+          <button type="button" data-section="camera"><i class="bi bi-camera-video"></i>Camera</button>
+          <button type="button" data-section="audio"><i class="bi bi-mic"></i>Audio</button>
+          <button type="button" data-section="recording"><i class="bi bi-record-circle"></i>Recording</button>
+          <button type="button" data-section="motion"><i class="bi bi-radar"></i>Motion</button>
+          <button type="button" data-section="security"><i class="bi bi-shield-lock"></i>Security</button>
+          <button type="button" data-section="alerts"><i class="bi bi-bell"></i>Alerts</button>
+          <button type="button" data-section="ddns"><i class="bi bi-globe2"></i>Dynamic DNS</button>
+          <button type="button" data-section="server"><i class="bi bi-hdd-network"></i>Server &amp; HTTPS</button>
+        </nav>
+
+        <div class="settings-content">
+          <div class="settings-card settings-section" data-section="camera">
+            <div class="settings-card-head">
+              <h3><i class="bi bi-camera-video me-2"></i>Camera</h3>
+              <p>Capture device, resolution and stream quality. Changes reopen the camera automatically.</p>
+            </div>
+            <div class="row g-3">
+              ${textField("camera.name", "Camera name", "Shown in the dashboard, recordings and alerts.", "Front Door")}
+              ${textField("camera.source", "Video source", "0 = default webcam, 1+ = USB cameras, an RTSP/HTTP URL, or simulator.", "0")}
+              ${selectField("camera.backend", "Capture backend", [
+                { value: "auto", label: "Auto (recommended)" },
+                { value: "dshow", label: "DirectShow" },
+                { value: "msmf", label: "Media Foundation" },
+                { value: "any", label: "Any" },
+              ], "DirectShow is often the most compatible with USB webcams.")}
+              <div class="col-sm-6 col-xl-4">
+                <label class="form-label" for="cameraPreset">Resolution preset</label>
+                <select class="form-select" id="cameraPreset"></select>
+                <div class="form-text">Choose a preset or enter a custom width and height.</div>
+              </div>
+              ${numField("camera.width", "Width", 320, 3840, 2, "Pixels; rounded down to an even number.")}
+              ${numField("camera.height", "Height", 240, 2160, 2, "Pixels; rounded down to an even number.")}
+              ${numField("camera.fps", "Camera FPS", 1, 60, 1, "The webcam's capture rate.")}
+              ${textField("camera.fourcc", "Pixel format (fourcc)", "MJPG is recommended for high resolutions. Leave empty to use the driver default.", "MJPG")}
+              ${numField("camera.stream_fps", "Live stream FPS", 1, 30, 1, "Frames sent to live viewers.")}
+              ${numField("camera.jpeg_quality", "Live JPEG quality", 40, 95, 1, "Higher quality uses more bandwidth.")}
+              ${numField("camera.low_stream_width", "Low-bandwidth width", 320, 1280, 2, "Width for phone / slow-network viewers.")}
+              ${numField("camera.low_stream_fps", "Low-bandwidth FPS", 1, 15, 1)}
+              ${numField("camera.low_stream_quality", "Low-bandwidth quality", 30, 90, 1)}
+              ${numField("camera.snapshot_quality", "Snapshot quality", 50, 95, 1, "JPEG quality for snapshots and thumbnails.")}
+            </div>
+            <hr class="hr-soft my-3">
+            <div class="section-head">
+              <div><h3>Pipeline status</h3><p>Live state of the capture device and video encoder.</p></div>
+              <button class="btn btn-ghost btn-sm" type="button" id="settingsRestartCamera"><i class="bi bi-arrow-repeat me-2"></i>Restart camera</button>
+            </div>
+            <div class="readonly-grid" id="cameraStatusGrid"></div>
+            <div id="cameraStatusError"></div>
+          </div>
+
+          <div class="settings-card settings-section" data-section="audio">
+            <div class="settings-card-head">
+              <h3><i class="bi bi-mic me-2"></i>Audio</h3>
+              <p>Microphone capture for live listening and synchronized recordings.</p>
+            </div>
+            <div class="row g-3">
+              ${checkField("audio.enabled", "Enable microphone", "Turns on audio capture for live view and recordings.", "col-sm-6 col-xl-3")}
+              ${checkField("audio.live_enabled", "Live audio for viewers", "Allow signed-in viewers to listen to the camera.", "col-sm-6 col-xl-3")}
+              ${checkField("audio.record", "Record audio", "Mux microphone audio into recordings (AAC).", "col-sm-6 col-xl-3")}
+              <div class="col-sm-6 col-xl-3">
+                <label class="form-label" for="set_audio_device">Input device</label>
+                <select class="form-select" id="set_audio_device" data-setting="audio.device" data-type="str">
+                  <option value="">Default input device</option>
+                </select>
+                <div class="form-text">Detected Windows recording devices.</div>
+              </div>
+              ${numField("audio.gain_db", "Software gain (dB)", -20, 20, 0.5, "Positive values amplify quiet microphones.", "float")}
+            </div>
+            <hr class="hr-soft my-3">
+            <div class="readonly-grid" id="audioStatusGrid"></div>
+            <div id="audioStatusError"></div>
+          </div>
+
+          <div class="settings-card settings-section" data-section="recording">
+            <div class="settings-card-head">
+              <h3><i class="bi bi-record-circle me-2"></i>Recording &amp; retention</h3>
+              <p>When to record, how long to keep footage and how much disk space to use.</p>
+            </div>
+            <div class="row g-3">
+              ${selectField("recording.mode", "Recording mode", [
+                { value: "motion", label: "Motion detection" },
+                { value: "continuous", label: "Continuous" },
+                { value: "off", label: "Off" },
+              ], "Motion mode records only while activity is detected.")}
+              ${numField("recording.fps", "Recording FPS", 1, 30, 1, "Lower rates save CPU and disk space.")}
+              ${numField("recording.segment_minutes", "Segment length (minutes)", 1, 120, 1, "Files are split at this interval.")}
+              ${numField("recording.retention_days", "Keep recordings (days)", 1, 3650, 1, "Older files are deleted automatically.")}
+              ${numField("recording.event_retention_days", "Keep events (days)", 1, 3650, 1, "Older motion events and snapshots are purged.")}
+              ${numField("recording.max_storage_gb", "Storage cap (GB)", 0.5, 10000, 0.5, "Oldest footage is removed when this limit is exceeded.", "float")}
+              ${textField("recording.directory", "Recording subdirectory", "Relative to the data directory. Leave empty for recordings/.", "recordings")}
+            </div>
+            <div class="hint-box mt-3"><i class="bi bi-info-circle"></i><span>Recordings are stored under the data directory only. The installer configures a writable ProgramData location so the Windows service can record without a signed-in user.</span></div>
+          </div>
+
+          <div class="settings-card settings-section" data-section="motion">
+            <div class="settings-card-head">
+              <h3><i class="bi bi-radar me-2"></i>Motion detection</h3>
+              <p>Tune sensitivity and event timing for your scene and lighting.</p>
+            </div>
+            <div class="row g-3">
+              ${checkField("motion.enabled", "Enable motion detection", "Disabling this stops motion events and motion-triggered recording.", "col-sm-6 col-xl-3")}
+              ${checkField("motion.save_snapshots", "Save event snapshots", "Store a JPEG for every motion event.", "col-sm-6 col-xl-3")}
+              ${rangeField("motion.sensitivity", "Sensitivity", 1, 100, 1, "Higher values detect smaller brightness changes.")}
+              ${numField("motion.min_area_percent", "Minimum motion area (%)", 0.05, 25, 0.05, "Percentage of the frame that must change.", "float")}
+              ${numField("motion.cooldown_seconds", "Event cooldown (seconds)", 1, 300, 1, "Minimum gap between new motion events.")}
+              ${numField("motion.post_roll_seconds", "Continue recording (seconds)", 1, 60, 1, "Extra footage recorded after motion stops.")}
+              ${numField("motion.consecutive_frames", "Consecutive frames", 1, 10, 1, "Detections required before an event is raised.")}
+            </div>
+            <hr class="hr-soft my-3">
+            <div class="readonly-grid" id="motionStatusGrid"></div>
+          </div>
+
+          <div class="settings-card settings-section" data-section="security">
+            <div class="settings-card-head">
+              <h3><i class="bi bi-shield-lock me-2"></i>Security</h3>
+              <p>Access control, login throttling and session lifetime.</p>
+            </div>
+            <div class="row g-3">
+              ${textareaField("security.ip_whitelist", "IP allow-list", "One address or CIDR per line. Leave empty to allow any address. Loopback is always allowed.", 4)}
+              ${numField("security.login_max_attempts", "Failed logins before lockout", 1, 100, 1, "Per client IP within the window below.")}
+              ${numField("security.login_window_minutes", "Lockout window (minutes)", 1, 1440, 1)}
+              ${numField("security.session_hours", "Session lifetime (hours)", 1, 168, 1, "Sessions also expire after 7 days maximum.")}
+            </div>
+            <div class="hint-box warning mt-3"><i class="bi bi-exclamation-triangle"></i><span>If you enable an allow-list, add your current network first. Requests from loopback (the laptop itself) are always allowed so you cannot lock yourself out locally.</span></div>
+          </div>
+
+          <div class="settings-card settings-section" data-section="alerts">
+            <div class="settings-card-head">
+              <h3><i class="bi bi-bell me-2"></i>Motion alerts</h3>
+              <p>Send Telegram messages and email notifications with an optional snapshot.</p>
+            </div>
+            <div class="row g-3">
+              ${checkField("alerts.telegram_enabled", "Telegram alerts", "Requires a bot token and chat ID from @BotFather.", "col-sm-6 col-xl-3")}
+              ${checkField("alerts.email_enabled", "Email alerts", "Send through your SMTP provider.", "col-sm-6 col-xl-3")}
+              ${checkField("alerts.attach_snapshot", "Attach snapshot", "Include the motion JPEG with the alert.", "col-sm-6 col-xl-3")}
+              ${numField("alerts.cooldown_seconds", "Alert cooldown (seconds)", 30, 86400, 1, "Minimum gap between alerts.")}
+              ${secretField("alerts.telegram_token", "Telegram bot token", "Stored encrypted at rest only as a secret value; masked in this UI.")}
+              ${textField("alerts.telegram_chat_id", "Telegram chat ID", "Your numeric chat ID or @channel name.", "123456789")}
+              <div class="col-12"><hr class="hr-soft my-1"></div>
+              ${textField("alerts.smtp_host", "SMTP host", "", "smtp.example.com")}
+              ${numField("alerts.smtp_port", "SMTP port", 1, 65535, 1, "587 for STARTTLS, 465 for SSL.")}
+              ${selectField("alerts.smtp_security", "SMTP security", [
+                { value: "starttls", label: "STARTTLS (587)" },
+                { value: "ssl", label: "SSL/TLS (465)" },
+                { value: "none", label: "None (not recommended)" },
+              ])}
+              ${textField("alerts.smtp_user", "SMTP username", "", "alerts@example.com")}
+              ${secretField("alerts.smtp_password", "SMTP password", "Masked after saving.")}
+              ${textField("alerts.smtp_from", "From address", "", "cctv@example.com", "col-sm-6 col-xl-4", "email")}
+              ${textField("alerts.smtp_to", "Recipients", "Comma-separated email addresses.", "you@example.com", "col-12")}
+            </div>
+            <div class="d-flex flex-wrap gap-2 mt-3">
+              <button class="btn btn-ghost btn-sm" type="button" data-test-alert="telegram"><i class="bi bi-send me-2"></i>Send test Telegram</button>
+              <button class="btn btn-ghost btn-sm" type="button" data-test-alert="email"><i class="bi bi-envelope me-2"></i>Send test email</button>
+            </div>
+          </div>
+
+          <div class="settings-card settings-section" data-section="ddns">
+            <div class="settings-card-head">
+              <h3><i class="bi bi-globe2 me-2"></i>Dynamic DNS</h3>
+              <p>Keep a hostname pointed at this laptop when your public IP changes.</p>
+            </div>
+            <div class="row g-3">
+              ${checkField("ddns.enabled", "Enable Dynamic DNS", "Updates run in the background at the chosen interval.", "col-sm-6 col-xl-3")}
+              ${selectField("ddns.provider", "Provider", [
+                { value: "duckdns", label: "DuckDNS" },
+                { value: "noip", label: "No-IP" },
+                { value: "custom", label: "Custom HTTP endpoint" },
+              ])}
+              ${textField("ddns.domain", "Domain / hostname", "Example: mylaptop.duckdns.org", "mylaptop.duckdns.org")}
+              ${numField("ddns.interval_minutes", "Update interval (minutes)", 5, 1440, 1, "Checked at least every 5 minutes.")}
+              ${secretField("ddns.token", "DuckDNS token", "Required for DuckDNS.")}
+              ${textField("ddns.username", "Username", "No-IP or custom endpoint (optional).")}
+              ${secretField("ddns.password", "Password", "No-IP or custom endpoint (optional).")}
+              ${textField("ddns.custom_url", "Custom update URL", "Must contain {ip}; {domain} is optional.", "https://dns.example.com/update?host={domain}&ip={ip}", "col-12")}
+            </div>
+            <div class="d-flex flex-wrap gap-2 mt-3">
+              <button class="btn btn-ghost btn-sm" type="button" id="ddnsUpdateBtn"><i class="bi bi-arrow-repeat me-2"></i>Update now</button>
+            </div>
+            <hr class="hr-soft my-3">
+            <div class="readonly-grid" id="ddnsStatusGrid"></div>
+          </div>
+
+          <div class="settings-card settings-section" data-section="server">
+            <div class="settings-card-head">
+              <h3><i class="bi bi-hdd-network me-2"></i>Server, HTTPS &amp; maintenance</h3>
+              <p>Startup-only options live in <span class="mono">config/config.json</span>. Restart the service after editing them.</p>
+            </div>
+            <div class="row g-3">
+              ${checkField("system.public_ip_enabled", "Discover public IP", "Used for the dashboard connection panel, DDNS and QR codes.", "col-sm-6 col-xl-3")}
+              ${numField("system.public_ip_interval_minutes", "Public IP refresh (minutes)", 5, 1440, 1)}
+            </div>
+            <hr class="hr-soft my-3">
+            <div class="section-head"><div><h3>Startup configuration</h3><p>Read-only here; edit the JSON file and restart the service.</p></div></div>
+            <div class="readonly-grid" id="serverConfigGrid"></div>
+            <div class="hint-box warning mt-3"><i class="bi bi-exclamation-triangle"></i><span>HTTPS certificates, listening address, public URL, trusted proxies and allowed hosts are startup settings. Changing them takes effect after a service restart.</span></div>
+            <hr class="hr-soft my-3">
+            <div class="section-head">
+              <div><h3>Network</h3><p>Addresses where this dashboard can be reached.</p></div>
+              <button class="btn btn-ghost btn-sm" type="button" id="networkRefreshBtn"><i class="bi bi-arrow-repeat me-2"></i>Refresh public IP</button>
+            </div>
+            <div class="readonly-grid" id="networkGrid"></div>
+            <hr class="hr-soft my-3">
+            <div class="section-head">
+              <div><h3>Maintenance</h3><p>Apply retention policies immediately.</p></div>
+              <button class="btn btn-danger-soft btn-sm" type="button" id="cleanupBtn"><i class="bi bi-trash3 me-2"></i>Run cleanup</button>
+            </div>
+            <div class="hint-box"><i class="bi bi-info-circle"></i><span>Cleanup deletes recordings and motion events older than the retention settings, and enforces the storage cap.</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-actions" id="settingsActions">
+        <span class="dirty-indicator"><i class="bi bi-circle-fill me-1"></i>Unsaved changes</span>
+        <span class="text-danger small me-auto" id="settingsError"></span>
+        <button class="btn btn-ghost" type="button" id="settingsDiscard">Discard</button>
+        <button class="btn btn-primary" type="submit" id="settingsSave"><i class="bi bi-check2 me-2"></i>Save changes</button>
+      </div>
+    </form>`;
+
+  const form = byId("settingsForm");
+  const saveButton = byId("settingsSave");
+  const errorBox = byId("settingsError");
+
+  function markDirty(value) {
+    dirty = value;
+    byId("settingsActions").classList.toggle("dirty", value);
+    if (!value) errorBox.textContent = "";
+  }
+
+  function updateRangeValue(input) {
+    const output = byId(`${input.id}_value`);
+    if (output) output.textContent = input.value;
+  }
+
+  function secretInputs() {
+    return Array.from(form.querySelectorAll('[data-secret="1"]'));
+  }
+
+  function updateSecretBadge(input) {
+    const path = input.dataset.setting;
+    const badge = form.querySelector(`[data-secret-badge="${path}"]`);
+    if (!badge) return;
+    const stored = input.dataset.stored === "1";
+    const cleared = input.dataset.clear === "1";
+    if (cleared) {
+      badge.className = "badge-soft warning";
+      badge.textContent = "Will be cleared";
+    } else if (stored && input.value === mask) {
+      badge.className = "badge-soft ok";
+      badge.textContent = "Stored";
+    } else if (input.value && input.value !== mask) {
+      badge.className = "badge-soft info";
+      badge.textContent = "New value";
+    } else {
+      badge.className = "badge-soft muted";
+      badge.textContent = "Not configured";
+    }
+    const button = form.querySelector(`[data-secret-clear="${path}"]`);
+    if (button) button.disabled = !stored && !input.value;
+  }
+
+  function setValues(settings) {
+    form.querySelectorAll("[data-setting]").forEach((input) => {
+      const path = input.dataset.setting;
+      const value = getPath(settings, path);
+      if (input.dataset.secret === "1") {
+        const stored = Boolean(secretStatus[path]);
+        input.dataset.stored = stored ? "1" : "0";
+        input.dataset.clear = "0";
+        input.value = stored ? mask : "";
+        input.placeholder = stored ? "Stored securely — type to replace" : "Not configured";
+        updateSecretBadge(input);
+        return;
+      }
+      if (input.type === "checkbox") input.checked = Boolean(value);
+      else if (input.dataset.type === "list") input.value = Array.isArray(value) ? value.join("\n") : "";
+      else input.value = value ?? "";
+      if (input.type === "range") updateRangeValue(input);
+    });
+  }
+
+  function collect() {
+    const payload = {};
+    const clearSecrets = [];
+    form.querySelectorAll("[data-setting]").forEach((input) => {
+      if (input.dataset.secret === "1") return;
+      const path = input.dataset.setting;
+      let value;
+      switch (input.dataset.type) {
+        case "bool":
+          value = input.checked;
+          break;
+        case "int": {
+          const parsed = Number.parseInt(input.value, 10);
+          value = Number.isFinite(parsed) ? parsed : 0;
+          break;
+        }
+        case "float": {
+          const parsed = Number.parseFloat(input.value);
+          value = Number.isFinite(parsed) ? parsed : 0;
+          break;
+        }
+        case "list":
+          value = input.value
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(Boolean);
+          break;
+        default:
+          value = input.value.trim();
+      }
+      setPath(payload, path, value);
+    });
+    secretInputs().forEach((input) => {
+      const path = input.dataset.setting;
+      const stored = input.dataset.stored === "1";
+      if (input.dataset.clear === "1") {
+        setPath(payload, path, "");
+        clearSecrets.push(path);
+      } else if (!input.value || input.value === mask) {
+        if (stored) setPath(payload, path, mask);
+        else setPath(payload, path, "");
+      } else {
+        setPath(payload, path, input.value);
+      }
+    });
+    if (clearSecrets.length) payload.clear_secrets = clearSecrets;
+    return payload;
+  }
+
+  const knownSections = ["camera", "audio", "recording", "motion", "security", "alerts", "ddns", "server"];
+  function showSection(name, updateHash = true) {
+    const section = knownSections.includes(name) ? name : "camera";
+    document.querySelectorAll(".settings-section").forEach((element) => {
+      element.classList.toggle("active", element.dataset.section === section);
+    });
+    document.querySelectorAll(".settings-nav [data-section]").forEach((button) => {
+      const active = button.dataset.section === section;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-current", active ? "page" : "false");
+    });
+    if (updateHash) {
+      try {
+        history.replaceState(null, "", `#${section}`);
+      } catch (error) {
+        /* ignore */
+      }
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function renderCameraStatus(camera) {
+    const grid = byId("cameraStatusGrid");
+    if (!grid) return;
+    const online = Boolean(camera.online);
+    const ffmpeg = camera.ffmpeg || ffmpegPath || "—";
+    grid.innerHTML = [
+      readonlyItem("State", online ? '<span class="badge-soft ok"><span class="status-dot status-dot-ok"></span>Online</span>' : '<span class="badge-soft danger"><span class="status-dot status-dot-danger"></span>Offline</span>'),
+      readonlyItem("Device", ctx.esc(camera.simulated ? `${camera.name} (simulator)` : camera.name || "—")),
+      readonlyItem("Source", `<span class="mono">${ctx.esc(camera.source || "—")}</span>`),
+      readonlyItem("Resolution", ctx.esc(`${camera.width || "—"} × ${camera.height || "—"}`)),
+      readonlyItem("Measured FPS", ctx.esc(camera.fps ?? "—")),
+      readonlyItem("Reconnects", ctx.esc(camera.reconnects ?? 0)),
+      readonlyItem("Last frame", camera.last_frame_age_s === null || camera.last_frame_age_s === undefined ? "—" : `${ctx.esc(camera.last_frame_age_s)}s ago`),
+      readonlyItem("Video encoder", ctx.esc(ffmpeg)),
+    ].join("");
+    const error = byId("cameraStatusError");
+    if (error) {
+      error.innerHTML = camera.error ? `<div class="hint-box warning mt-3"><i class="bi bi-exclamation-triangle"></i><span>${ctx.esc(camera.error)}</span></div>` : "";
+    }
+  }
+
+  function renderAudioStatus(audio) {
+    const grid = byId("audioStatusGrid");
+    if (!grid) return;
+    grid.innerHTML = [
+      readonlyItem("State", audio.enabled
+        ? audio.capturing
+          ? '<span class="badge-soft ok"><span class="status-dot status-dot-ok"></span>Capturing</span>'
+          : '<span class="badge-soft warning"><span class="status-dot status-dot-warn"></span>Unavailable</span>'
+        : '<span class="badge-soft muted">Disabled</span>'),
+      readonlyItem("Device", ctx.esc(audio.device || "Default microphone")),
+      readonlyItem("Sample rate", audio.sample_rate ? `${ctx.esc(audio.sample_rate)} Hz` : "—"),
+      readonlyItem("Recording sinks", ctx.esc(audio.recording_sinks ?? 0)),
+      readonlyItem("Packets sent", ctx.esc(audio.packets_sent ?? 0)),
+    ].join("");
+    const error = byId("audioStatusError");
+    if (error) {
+      error.innerHTML = audio.error ? `<div class="hint-box warning mt-3"><i class="bi bi-exclamation-triangle"></i><span>${ctx.esc(audio.error)}</span></div>` : "";
+    }
+  }
+
+  function renderMotionStatus(motion) {
+    const grid = byId("motionStatusGrid");
+    if (!grid) return;
+    grid.innerHTML = [
+      readonlyItem("Detector", motion.enabled === false ? "Disabled" : motion.active ? "Motion now" : "Clear"),
+      readonlyItem("Motion area", `${Number(motion.area_percent || 0).toFixed(2)}%`),
+      readonlyItem("Threshold", `${Number(motion.threshold_percent || 0).toFixed(2)}%`),
+      readonlyItem("Sensitivity", `${ctx.esc(motion.sensitivity ?? "—")} / 100`),
+    ].join("");
+  }
+
+  function renderAudioDevices(devices, current) {
+    const select = byId("set_audio_device");
+    if (!select) return;
+    const options = ['<option value="">Default input device</option>'];
+    for (const device of devices || []) {
+      options.push(`<option value="${ctx.esc(device.index)}">${ctx.esc(device.name)}${device.channels ? ` (${device.channels} ch)` : ""}</option>`);
+    }
+    if (current && !Array.from(select.options).some((option) => option.value === current)) {
+      options.push(`<option value="${ctx.esc(current)}">${ctx.esc(current)}</option>`);
+    }
+    select.innerHTML = options.join("");
+    select.value = current || "";
+  }
+
+  function renderServerConfig(startup) {
+    const grid = byId("serverConfigGrid");
+    if (!grid) return;
+    grid.innerHTML = [
+      readonlyItem("Listen address", `<span class="mono">${ctx.esc(startup.host)}:${ctx.esc(startup.port)}</span>`),
+      readonlyItem("HTTPS", startup.tls_enabled ? '<span class="badge-soft ok">Enabled</span>' : '<span class="badge-soft muted">Disabled</span>'),
+      readonlyItem("Certificate", `<span class="mono">${ctx.esc(startup.certfile || "—")}</span>`),
+      readonlyItem("Private key", `<span class="mono">${ctx.esc(startup.keyfile || "—")}</span>`),
+      readonlyItem("Public URL", startup.public_url ? `<span class="mono">${ctx.esc(startup.public_url)}</span>` : "—"),
+      readonlyItem("Trust proxy", startup.trust_proxy ? "Yes" : "No"),
+      readonlyItem("Allowed hosts", ctx.esc((startup.allowed_hosts || []).join(", ") || "—")),
+      readonlyItem("Data directory", `<span class="mono">${ctx.esc(startup.data_dir || "—")}</span>`),
+      readonlyItem("Config file", `<span class="mono">${ctx.esc(startup.config_path || "—")}</span>`),
+    ].join("");
+  }
+
+  function renderNetwork(payload) {
+    const network = payload.network || {};
+    const ddns = payload.ddns || {};
+    const grid = byId("networkGrid");
+    if (grid) {
+      const publicIp = network.public_ip || {};
+      grid.innerHTML = [
+        readonlyItem("Local URL", `<span class="mono">${ctx.esc(network.local_url || "—")}</span>`),
+        readonlyItem("LAN URL", `<span class="mono">${ctx.esc(network.lan_url || "—")}</span>`),
+        readonlyItem("Public URL", network.public_url ? `<span class="mono">${ctx.esc(network.public_url)}</span>` : "—"),
+        readonlyItem("Public IP", publicIp.ip ? `<span class="mono">${ctx.esc(publicIp.ip)}</span>${publicIp.fetched_at ? `<div class="form-text">updated ${ctx.esc(ctx.timeAgo(publicIp.fetched_at))}</div>` : ""}` : publicIp.error ? `<span class="text-warning">${ctx.esc(publicIp.error)}</span>` : "—"),
+        readonlyItem("Hostname", ctx.esc(network.hostname || "—")),
+        readonlyItem("TLS", network.tls_enabled ? "Enabled" : "Disabled"),
+      ].join("");
+    }
+    const ddnsGrid = byId("ddnsStatusGrid");
+    if (ddnsGrid) {
+      ddnsGrid.innerHTML = [
+        readonlyItem("Service", ddns.enabled ? '<span class="badge-soft ok">Enabled</span>' : '<span class="badge-soft muted">Disabled</span>'),
+        readonlyItem("Provider", ctx.esc(ddns.provider || "—")),
+        readonlyItem("Domain", ctx.esc(ddns.domain || "—")),
+        readonlyItem("Last IP", `<span class="mono">${ctx.esc(ddns.last_ip || "—")}</span>`),
+        readonlyItem("Last update", ddns.last_update_at ? ctx.esc(ctx.timeAgo(ddns.last_update_at)) : "Never"),
+        readonlyItem("Updates", ctx.esc(ddns.updates ?? 0)),
+        readonlyItem("Last error", ddns.last_error ? `<span class="text-warning">${ctx.esc(ddns.last_error)}</span>` : "None"),
+      ].join("");
+    }
+  }
+
+  async function loadNetwork(refresh = false) {
+    try {
+      const payload = await ctx.api(`/api/system/network${refresh ? "?refresh=1" : ""}`);
+      renderNetwork(payload);
+    } catch (error) {
+      ctx.toast(error.message, "warning");
+    }
+  }
+
+  function populatePresets(options) {
+    const select = byId("cameraPreset");
+    if (!select) return;
+    const presets = options || [];
+    select.innerHTML = ['<option value="">Custom resolution</option>']
+      .concat(presets.map((preset) => `<option value="${preset.width}x${preset.height}">${ctx.esc(preset.label)}</option>`))
+      .join("");
+  }
+
+  async function load() {
+    loading = true;
+    errorBox.textContent = "";
+    try {
+      const data = await ctx.api("/api/settings");
+      mask = data.mask || mask;
+      secretStatus = data.secret_status || {};
+      ffmpegPath = data.status?.ffmpeg || "";
+      setValues(data.settings || {});
+      renderAudioDevices(data.status?.audio_devices, data.settings?.audio?.device);
+      renderCameraStatus({ ...(data.status?.camera || {}), ffmpeg: data.status?.ffmpeg });
+      renderAudioStatus(data.status?.audio || {});
+      renderMotionStatus(data.status?.camera?.motion || {});
+      renderServerConfig(data.startup || {});
+      populatePresets(data.options?.resolutions);
+      const camera = data.settings?.camera || {};
+      const preset = byId("cameraPreset");
+      if (preset) {
+        const match = Array.from(preset.options).find((option) => option.value === `${camera.width}x${camera.height}`);
+        preset.value = match ? match.value : "";
+      }
+      markDirty(false);
+      loadNetwork(false);
+      showSection((location.hash || "#camera").slice(1), false);
+    } catch (error) {
+      errorBox.textContent = error.message;
+      ctx.toast(`Could not load settings: ${error.message}`, "danger");
+    } finally {
+      loading = false;
+    }
+  }
+
+  form.addEventListener("input", (event) => {
+    if (loading) return;
+    const target = event.target;
+    if (target.matches("[data-secret='1']")) {
+      if (target.value === mask) {
+        target.dataset.clear = "0";
+      } else if (target.value === "") {
+        /* wait for blur: an empty field may just be a replacement in progress */
+      } else {
+        target.dataset.clear = "0";
+      }
+      updateSecretBadge(target);
+    }
+    if (target.type === "range") updateRangeValue(target);
+    markDirty(true);
+  });
+
+  form.addEventListener("change", (event) => {
+    if (loading) return;
+    if (event.target.matches("[data-setting]")) markDirty(true);
+  });
+
+  secretInputs().forEach((input) => {
+    input.addEventListener("focus", () => {
+      if (input.value === mask) input.select();
+    });
+    input.addEventListener("blur", () => {
+      if (!input.value && input.dataset.clear !== "1" && input.dataset.stored === "1") {
+        input.value = mask;
+      }
+      updateSecretBadge(input);
+    });
+  });
+
+  form.addEventListener("click", (event) => {
+    const clearButton = event.target.closest("[data-secret-clear]");
+    if (!clearButton) return;
+    const input = form.querySelector(`[data-setting="${clearButton.dataset.secretClear}"]`);
+    if (!input) return;
+    input.value = "";
+    input.dataset.clear = "1";
+    input.dataset.stored = input.dataset.stored === "1" ? "1" : "0";
+    updateSecretBadge(input);
+    markDirty(true);
+  });
+
+  byId("cameraPreset").addEventListener("change", (event) => {
+    const value = event.target.value;
+    if (!value) return;
+    const [width, height] = value.split("x").map((item) => Number(item));
+    const widthInput = form.querySelector('[data-setting="camera.width"]');
+    const heightInput = form.querySelector('[data-setting="camera.height"]');
+    if (widthInput) widthInput.value = String(width);
+    if (heightInput) heightInput.value = String(height);
+    markDirty(true);
+  });
+
+  document.querySelectorAll(".settings-nav [data-section]").forEach((button) => {
+    button.addEventListener("click", () => showSection(button.dataset.section));
+  });
+
+  byId("settingsRestartCamera").addEventListener("click", async (event) => {
+    const confirmed = await ctx.confirmDialog({
+      title: "Restart the camera?",
+      message: "The capture device is reopened. Live view and recording pause briefly.",
+      confirmText: "Restart",
+    });
+    if (!confirmed) return;
+    const button = event.currentTarget;
+    ctx.setBusy(button, true, "Restarting…");
+    try {
+      await ctx.api("/api/camera/restart", { method: "POST" });
+      ctx.toast("Camera restart requested.", "success");
+      setTimeout(async () => {
+        try {
+          const status = await ctx.api("/api/status");
+          renderCameraStatus({ ...status.camera, ffmpeg: ffmpegPath });
+        } catch (error) {
+          /* ignore */
+        }
+      }, 2000);
+    } catch (error) {
+      ctx.toast(error.message, "danger");
+    } finally {
+      ctx.setBusy(button, false);
+    }
+  });
+
+  document.querySelectorAll("[data-test-alert]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const channel = button.dataset.testAlert;
+      ctx.setBusy(button, true, "Sending…");
+      try {
+        const result = await ctx.api("/api/settings/test-alert", { method: "POST", body: { channel } });
+        ctx.toast(result.message || "Test sent.", result.ok ? "success" : "danger");
+      } catch (error) {
+        ctx.toast(error.message, "danger");
+      } finally {
+        ctx.setBusy(button, false);
+      }
+    });
+  });
+
+  byId("ddnsUpdateBtn").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    ctx.setBusy(button, true, "Updating…");
+    try {
+      const result = await ctx.api("/api/ddns/update", { method: "POST" });
+      ctx.toast(result.message || (result.ok ? "DDNS updated." : "DDNS update failed."), result.ok ? "success" : "danger");
+      loadNetwork(true);
+    } catch (error) {
+      ctx.toast(error.message, "danger");
+    } finally {
+      ctx.setBusy(button, false);
+    }
+  });
+
+  byId("networkRefreshBtn").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    ctx.setBusy(button, true, "Refreshing…");
+    try {
+      await loadNetwork(true);
+      ctx.toast("Network information refreshed.", "success");
+    } finally {
+      ctx.setBusy(button, false);
+    }
+  });
+
+  byId("cleanupBtn").addEventListener("click", async (event) => {
+    const confirmed = await ctx.confirmDialog({
+      title: "Run retention cleanup?",
+      message: "Recordings and events older than the configured retention periods will be permanently deleted.",
+      confirmText: "Run cleanup",
+      danger: true,
+    });
+    if (!confirmed) return;
+    const button = event.currentTarget;
+    ctx.setBusy(button, true, "Cleaning…");
+    try {
+      const result = await ctx.api("/api/system/cleanup", { method: "POST" });
+      const details = result.result || {};
+      ctx.toast(
+        `Cleanup removed ${details.deleted_recordings ?? 0} recordings and ${details.deleted_events ?? 0} events.`,
+        "success"
+      );
+    } catch (error) {
+      ctx.toast(error.message, "danger");
+    } finally {
+      ctx.setBusy(button, false);
+    }
+  });
+
+  byId("settingsDiscard").addEventListener("click", async () => {
+    if (dirty) {
+      const confirmed = await ctx.confirmDialog({
+        title: "Discard changes?",
+        message: "All unsaved changes will be reverted to the saved configuration.",
+        confirmText: "Discard",
+        danger: true,
+      });
+      if (!confirmed) return;
+    }
+    await load();
+    ctx.toast("Changes discarded.", "info");
+  });
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (loading) return;
+    errorBox.textContent = "";
+    const payload = collect();
+    ctx.setBusy(saveButton, true, "Saving…");
+    try {
+      await ctx.api("/api/settings", { method: "PUT", body: payload });
+      markDirty(false);
+      ctx.toast("Settings saved. Camera and recorder services will apply them now.", "success");
+      await load();
+    } catch (error) {
+      errorBox.textContent = error.message;
+      ctx.toast(error.message, "danger");
+    } finally {
+      ctx.setBusy(saveButton, false);
+    }
+  });
+
+  window.addEventListener("beforeunload", (event) => {
+    if (!dirty) return;
+    event.preventDefault();
+    event.returnValue = "";
+  });
+
+  load();
+}

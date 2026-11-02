@@ -1,0 +1,19 @@
+{
+  "_readme": "Startup-only configuration for Laptop CCTV Server. Copy this file to config.json, adjust the values, then restart the service. Runtime settings such as camera resolution, motion sensitivity, recording mode, alerts and DDNS are managed from the dashboard Settings page.",
+  "host": "0.0.0.0",
+  "port": 8080,
+  "data_dir": "C:\\ProgramData\\LaptopCCTV",
+  "database_url": "",
+  "log_level": "INFO",
+  "trust_proxy": false,
+  "public_url": "",
+  "allowed_hosts": [
+    "*"
+  ],
+  "tls": {
+    "_readme": "Set enabled to true after placing a certificate and private key on disk. Relative paths are resolved from the config directory.",
+    "enabled": false,
+    "certfile": "C:\\ProgramData\\LaptopCCTV\\config\\tls\\server.crt",
+    "keyfile": "C:\\ProgramData\\LaptopCCTV\\config\\tls\\server.key"
+  }
+}
