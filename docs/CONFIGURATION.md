@@ -91,7 +91,8 @@ Example:
 
 ```json
 {
-  "camera": { "source": "1", "width": 1920, "height": 1080 },
+  "camera": { "source": "2", "width": 1920, "height": 1080 },
+  "secondary_camera": { "enabled": true, "source": "0", "name": "Laptop Webcam" },
   "recording": { "mode": "continuous", "segment_minutes": 15 },
   "motion": { "sensitivity": 65 }
 }
@@ -116,6 +117,33 @@ Example:
 
 When the camera source or capture fields change, the camera pipeline restarts
 automatically. The live WebSocket reconnects on the client side.
+
+### `secondary_camera`
+
+An optional second camera shown beside the primary feed in **Live view**. It
+accepts the same capture and JPEG fields as `camera`, plus `enabled`.
+
+| Field | Default | Range / values | Notes |
+| --- | --- | --- | --- |
+| `enabled` | `false` | bool | Starts a second capture loop for live view and snapshots. |
+| `name` | `Laptop Webcam` | 1-60 chars | Shown on the secondary live tile. |
+| `source` | `"1"` | Device index, RTSP/HTTP URL, or `simulator` | Must differ from `camera.source` while enabled. |
+| `backend` | `auto` | `auto`, `dshow`, `msmf`, `any` | Windows capture API. |
+| `width` / `height` | 1280 / 720 | 320-3840 / 240-2160 | Requested capture size. |
+| `fps` | 10 | 1-60 | Capture rate. |
+| `fourcc` | `MJPG` | Empty or four characters | `MJPG` is recommended at 720p and above. |
+| `stream_fps` | 8 | 1-30, capped at `fps` | JPEG publish rate for the high profile. |
+| `jpeg_quality` | 65 | 40-95 | High-profile JPEG quality. |
+| `low_stream_width` | 640 | 320-1280, capped at `width` | Low-profile width. |
+| `low_stream_fps` | 4 | 1-15, capped at `stream_fps` | Low-profile rate. |
+| `low_stream_quality` | 50 | 30-90 | Low-profile JPEG quality. |
+| `snapshot_quality` | 90 | 50-95 | `/api/stream/snapshot.jpg?camera=secondary` default. |
+
+Recording, motion events, alerts and audio remain on the primary camera. The
+server rejects enabling the secondary camera with the same `source` as the
+primary camera. On a laptop where the USB camera is source `2` and the
+integrated webcam is source `0`, configure the integrated webcam as the
+secondary camera.
 
 ### `audio`
 

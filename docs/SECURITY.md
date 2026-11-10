@@ -202,7 +202,9 @@ the API. Application logs are separate files with a rotating retention policy.
   `win-acme`.
 - Alert secrets are masked in the API but not encrypted in SQLite.
 - Settings are global; there is no per-user camera or recording scope.
-- One camera capture pipeline is active at a time.
+- The optional secondary camera is live-view only; its video is not recorded
+  and its motion does not create events or alerts. Both cameras share the same
+  access controls.
 - `/healthz` is unauthenticated (it exposes only status and version).
 - Python dependencies are installed from PyPI unless the offline bundle is
   used; verify wheel sources for high-security deployments.

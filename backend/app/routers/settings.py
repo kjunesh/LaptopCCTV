@@ -46,8 +46,13 @@ def get_settings(
         "config_path": str(services.paths.startup_config),
         "data_dir": str(services.paths.data_dir),
     }
+    statuses = services.camera_statuses()
     data["status"] = {
         "camera": services.camera.status(),
+        "secondary_camera": next(
+            (status for status in statuses if status.get("camera_id") == "secondary"), None
+        ),
+        "cameras": statuses,
         "audio": services.audio.status(),
         "ffmpeg": find_ffmpeg() or "",
         "audio_devices": AudioManager.list_devices(),
@@ -92,12 +97,37 @@ def update_settings(
 
 @router.post("/api/camera/restart")
 def restart_camera(
-    request: Request, _user: AuthContext = Depends(require_admin_csrf)
+    request: Request,
+    camera: str = "all",
+    _user: AuthContext = Depends(require_admin_csrf),
 ) -> dict[str, Any]:
     services = get_services(request)
-    services.camera.restart()
-    audit_action(request, "camera.restart", "Camera pipeline restarted by administrator")
-    return {"ok": True, "message": "Camera restart requested"}
+    target = (camera or "all").strip().lower()
+    if target not in {"primary", "secondary", "all"}:
+        raise HTTPException(status_code=400, detail="camera must be 'primary', 'secondary' or 'all'")
+
+    restarted: list[str] = []
+    if target in {"primary", "all"}:
+        services.camera.restart()
+        restarted.append("primary")
+    if target in {"secondary", "all"}:
+        secondary_enabled = services.settings.get().secondary_camera.enabled
+        if services.camera_secondary is not None and secondary_enabled:
+            services.camera_secondary.restart()
+            restarted.append("secondary")
+        elif target == "secondary":
+            raise HTTPException(status_code=400, detail="Secondary camera is disabled")
+
+    audit_action(
+        request,
+        "camera.restart",
+        f"Camera pipeline restarted by administrator ({', '.join(restarted) or 'none'})",
+    )
+    return {
+        "ok": True,
+        "message": f"Restart requested for {', '.join(restarted) or 'no cameras'}",
+        "restarted": restarted,
+    }
 
 
 @router.post("/api/settings/test-alert")

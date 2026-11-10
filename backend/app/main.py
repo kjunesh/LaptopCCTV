@@ -126,6 +126,12 @@ def create_app(
             on_motion_alert=alerts.handle_motion,
         )
         camera = CameraManager(settings.get().camera, settings.get().motion)
+        camera_secondary = CameraManager(
+            settings.get().secondary_camera,
+            settings.get().motion,
+            camera_id="secondary",
+            camera_index=1,
+        )
         retention = RetentionService(db, paths, settings)
         hub = LiveHub()
         hub.bind(loop)
@@ -140,6 +146,7 @@ def create_app(
             audio=audio,
             recorder=recorder,
             camera=camera,
+            camera_secondary=camera_secondary,
             retention=retention,
             hub=hub,
             alerts=alerts,
@@ -152,16 +159,24 @@ def create_app(
         def on_settings_changed(new_settings) -> None:  # type: ignore[no-untyped-def]
             try:
                 camera.reconfigure(new_settings.camera, new_settings.motion)
+                secondary = new_settings.secondary_camera
+                camera_secondary.reconfigure(secondary, new_settings.motion)
+                if secondary.enabled:
+                    if not camera_secondary.running:
+                        camera_secondary.start()
+                elif camera_secondary.running:
+                    camera_secondary.stop()
                 recorder.configure(new_settings)
                 audio.configure(new_settings.audio)
                 ddns.reconfigure()
-                LOG.info("Applied settings to camera, recorder, audio and DDNS")
+                LOG.info("Applied settings to cameras, recorder, audio and DDNS")
             except Exception:
                 LOG.exception("Failed to apply runtime settings")
 
         settings.subscribe(on_settings_changed)
 
         camera.attach(recorder, hub.publish_video)
+        camera_secondary.attach(None, hub.publish_video)
         audio.set_publisher(hub.publish_audio)
 
         try:
@@ -169,10 +184,14 @@ def create_app(
             retention.start()
             audio.configure(settings.get().audio)
             camera.start()
+            if settings.get().secondary_camera.enabled:
+                camera_secondary.start()
             ddns.start()
             system_monitor.public_ip_info(refresh=True)
         except Exception:
             LOG.exception("Failed during service startup")
+            with suppress(Exception):
+                camera_secondary.stop()
             with suppress(Exception):
                 camera.stop()
             with suppress(Exception):
@@ -204,7 +223,14 @@ def create_app(
             paths.data_dir,
             "on" if startup.tls.enabled else "off",
         )
-        LOG.info("Camera source %r, recording mode %r", settings.get().camera.source, settings.get().recording.mode)
+        current = settings.get()
+        LOG.info(
+            "Primary camera source %r, secondary camera %s source %r, recording mode %r",
+            current.camera.source,
+            "enabled" if current.secondary_camera.enabled else "disabled",
+            current.secondary_camera.source,
+            current.recording.mode,
+        )
         try:
             yield
         finally:
@@ -214,6 +240,8 @@ def create_app(
                 await housekeeping_task
             with suppress(Exception):
                 await asyncio.to_thread(ddns.stop)
+            with suppress(Exception):
+                await asyncio.to_thread(camera_secondary.stop)
             with suppress(Exception):
                 await asyncio.to_thread(camera.stop)
             with suppress(Exception):

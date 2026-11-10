@@ -29,13 +29,24 @@ class StreamFrame:
     width: int
     height: int
     camera_name: str
+    camera_id: str = "primary"
+    camera_index: int = 0
 
 
 class CameraManager:
-    def __init__(self, settings: CameraSettings, motion_settings: MotionSettings) -> None:
+    def __init__(
+        self,
+        settings: CameraSettings,
+        motion_settings: MotionSettings,
+        *,
+        camera_id: str = "primary",
+        camera_index: int = 0,
+    ) -> None:
         self._lock = threading.RLock()
         self._frame_condition = threading.Condition(self._lock)
         self._settings = settings
+        self._camera_id = camera_id
+        self._camera_index = camera_index
         self._motion = MotionDetector(motion_settings)
         self._stop = threading.Event()
         self._restart = threading.Event()
@@ -107,6 +118,15 @@ class CameraManager:
         with self._lock:
             return self._settings
 
+    @property
+    def camera_id(self) -> str:
+        return self._camera_id
+
+    @property
+    def running(self) -> bool:
+        thread = self._thread
+        return bool(thread is not None and thread.is_alive())
+
     def wait_jpeg(self, profile: str, last_id: int, timeout: float = 10.0) -> Optional[StreamFrame]:
         with self._frame_condition:
             deadline = time.monotonic() + timeout
@@ -148,6 +168,9 @@ class CameraManager:
             recorder_status = self._recorder.status() if self._recorder else None
             audio_status = self._recorder.audio_status() if self._recorder else None
             return {
+                "camera_id": self._camera_id,
+                "camera_index": self._camera_index,
+                "running": self.running,
                 "online": online,
                 "simulated": self._simulated,
                 "name": self._settings.name,
@@ -251,8 +274,9 @@ class CameraManager:
             self._actual_width = width
             self._actual_height = height
 
-        # Motion detection at up to 10 checks/second.
-        if now - self._last_motion_check >= 0.1:
+        # Motion detection at up to 10 checks/second. The secondary camera is
+        # live-view only, so skip the extra CPU work.
+        if self._recorder is not None and now - self._last_motion_check >= 0.1:
             motion = self._motion.update(frame, now)
             self._motion_result = motion
             self._last_motion_check = now
@@ -267,7 +291,17 @@ class CameraManager:
         if now - last_hi >= hi_interval:
             hi_jpeg = self._encode(frame, settings.jpeg_quality)
             if hi_jpeg:
-                hi_frame = StreamFrame("hi", hi_jpeg, frame_id, now, width, height, settings.name)
+                hi_frame = StreamFrame(
+                    "hi",
+                    hi_jpeg,
+                    frame_id,
+                    now,
+                    width,
+                    height,
+                    settings.name,
+                    self._camera_id,
+                    self._camera_index,
+                )
                 self._publish_stream(hi_frame)
 
         low_interval = 1.0 / max(1, settings.low_stream_fps)
@@ -286,6 +320,8 @@ class CameraManager:
                         low_frame.shape[1],
                         low_frame.shape[0],
                         settings.name,
+                        self._camera_id,
+                        self._camera_index,
                     )
                 )
 
@@ -394,12 +430,13 @@ class CameraManager:
                     self._last_error_logged = ""
                 self._motion.reset()
                 LOG.info(
-                    "Camera opened: %s (%sx%s requested %sx%s, backend %s)",
+                    "Camera opened: %s (%sx%s requested %sx%s, camera %s, backend %s)",
                     settings.source,
                     actual_width,
                     actual_height,
                     settings.width,
                     settings.height,
+                    self._camera_id,
                     self._backend_name(backend),
                 )
                 return True

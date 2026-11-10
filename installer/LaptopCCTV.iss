@@ -8,7 +8,7 @@
 ;   installer\build\wheels\*.whl
 
 #define MyAppName "Laptop CCTV Server"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Laptop CCTV Project"
 #define MyAppId "{{4E2F7C2A-6D3B-4C8E-9A51-7B2E9D4C1F30}"
 #define MyServiceName "LaptopCCTV"

@@ -19,13 +19,15 @@ media files stay on local disk.
                               │                       │  settings, media
                               │                       │  metadata, audit
                               ▼                       ▼
-                       CameraManager ──► Recorder ──► ffmpeg → MP4
-                       (OpenCV thread)   (writer +    (H.264/AAC)
-                              │           finalizer)
-                              │
+                       CameraManager (primary) ──► Recorder ──► ffmpeg → MP4
+                       (OpenCV thread)             (writer +    (H.264/AAC)
+                              │                       finalizer)
                               ├──► MotionDetector ──► MotionEvent
                               ├──► AudioManager ─────► PCM + WAV sidecar
                               └──► snapshots
+
+                       CameraManager (secondary, optional) ──► LiveHub
+                       (OpenCV thread, live view + snapshots only)
 
  Background: RetentionService, AlertService, DdnsService, SystemMonitor,
              session/login housekeeping
@@ -36,7 +38,8 @@ media files stay on local disk.
 | Thread / task | Responsibility |
 | --- | --- |
 | uvicorn event loop | HTTP, WebSocket senders, lifespan, housekeeping task |
-| `camera-capture` | Opens the device, reads frames, JPEG-encodes profiles, runs motion detection, publishes to the hub and recorder |
+| `camera-capture` | Opens the primary device, reads frames, JPEG-encodes profiles, runs motion detection, publishes to the hub and recorder |
+| `camera-capture` (secondary) | Opens the optional second device, encodes live/snapshot profiles and publishes to the hub only |
 | `recording-writer` | Consumes a bounded queue and writes raw frames to ffmpeg/OpenCV |
 | `recording-finalizer` | Closes temp files, muxes audio, moves the MP4 into place, updates the DB |
 | `audio-*` (sounddevice callback) | Captures 16 kHz mono PCM, publishes packets and feeds recorder sinks |
@@ -59,33 +62,41 @@ The lifespan in `backend/app/main.py`:
 2. Loads/creates runtime settings.
 3. Initializes security and creates a setup token if no users exist.
 4. Constructs the services (database, settings, security, audio, recorder,
-   camera, retention, hub, alerts, DDNS, system monitor).
-5. Subscribes to settings changes and wires camera → recorder/hub and
-   audio → hub.
-6. Starts the recorder, retention, audio, camera, DDNS and a public-IP refresh.
+   primary camera, secondary camera, retention, hub, alerts, DDNS, system
+   monitor).
+5. Subscribes to settings changes and wires primary camera →
+   recorder/hub, secondary camera → hub, and audio → hub.
+6. Starts the recorder, retention, audio, primary camera, the secondary camera
+   when enabled, DDNS and a public-IP refresh.
 7. Starts the periodic housekeeping task.
 
-Shutdown reverses the order: stop DDNS, camera, retention, recorder (finalizing
-open files), audio and alerts, then dispose of the database. `SIGINT`/`SIGTERM`
-and the Windows service stop path both trigger the lifespan shutdown.
+Shutdown reverses the order: stop DDNS, secondary camera, primary camera,
+retention, recorder (finalizing open files), audio and alerts, then dispose of
+the database. `SIGINT`/`SIGTERM` and the Windows service stop path both trigger
+the lifespan shutdown.
 
 ## Media pipeline
 
 ### Camera and live view
 
 `CameraManager` opens a `cv2.VideoCapture` (DirectShow/MSMF on Windows) or uses
-the built-in simulator. For each frame it:
+the built-in simulator. The primary instance is wired to the recorder, motion
+detector and audio; the optional secondary instance is wired to the live hub
+only. For each frame a manager:
 
 1. Crops odd dimensions to even values (H.264 requirement).
 2. Stores the latest frame for snapshots.
-3. Runs motion detection at most 10 times per second.
+3. Runs motion detection at most 10 times per second (primary only in practice).
 4. Encodes high and low JPEG profiles at their configured rates.
-5. Calls `Recorder.process(...)` and `LiveHub.publish_video(...)`.
+5. Calls `Recorder.process(...)` (primary only) and `LiveHub.publish_video(...)`.
 
-`LiveHub` keeps one queue per WebSocket viewer. Video queues have capacity 1;
-older frames are dropped rather than queued, which keeps latency low. Audio
-queues hold up to 64 small packets. Send tasks serialize writes per client with
-an `asyncio.Lock` and time out at 10 seconds.
+Each `StreamFrame` carries a `camera_id` and `camera_index`. `LiveHub` keeps one
+queue per camera per WebSocket viewer. Video queues have capacity 1; older
+frames are dropped rather than queued, which keeps latency low. Audio queues
+hold up to 64 small packets. Send tasks serialize writes per client with an
+`asyncio.Lock` and time out at 10 seconds. Binary video frames prefix a camera
+byte (`0` = primary, `1` = secondary) before the timestamp and frame id, so one
+WebSocket carries both feeds.
 
 ### Recording
 
@@ -141,7 +152,8 @@ caches a deep copy. Listeners are notified after a successful update:
 ```text
 PUT /api/settings
   → SettingsStore.update (validate + persist)
-  → listener: camera.reconfigure, recorder.configure, audio.configure, ddns.reconfigure
+  → listener: primary/secondary camera.reconfigure, recorder.configure,
+              audio.configure, ddns.reconfigure
 ```
 
 Startup-only values (bind address, port, TLS, data directory, proxy trust,
@@ -176,9 +188,11 @@ same origin with `no-store`.
 
 ## Design decisions
 
-- **Single camera pipeline.** The schema and UI carry a camera name, but one
-  capture loop is active at a time. Multi-camera would require one
-  `CameraManager`/`Recorder` pair per source.
+- **One recorded camera, optional live camera.** The primary `CameraManager`
+  drives recording, motion detection, alerts and audio. A second
+  `CameraManager` can run simultaneously for live view and snapshots, sharing
+  the same WebSocket. Both cameras must use different sources. Recording the
+  secondary feed would require a second `Recorder` and separate storage policy.
 - **SQLite.** Zero-administration, suitable for one laptop and a few viewers.
   WAL allows readers during writes. It is not a clustered database.
 - **Database-backed sessions.** Allows immediate revocation on logout, password
@@ -204,8 +218,9 @@ same origin with `no-store`.
   `_call_provider`.
 - **New API route:** create a router in `backend/app/routers`, include it in
   `main.py`, and use the existing auth/CSRF dependencies.
-- **Multi-camera:** introduce a camera registry keyed by name, one pipeline per
-  camera, per-camera recording directories and a camera selector in the UI.
+- **More cameras / per-camera recording:** extend the dual-camera wiring with a
+  camera registry keyed by name, one `CameraManager` per source and, if
+  needed, one `Recorder` per camera with per-camera storage policies.
 - **ONVIF:** discovery and PTZ would sit beside the RTSP capture path; the
   current code accepts RTSP URLs but does not speak ONVIF.
 

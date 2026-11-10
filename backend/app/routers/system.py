@@ -52,6 +52,7 @@ def _recording_totals(services) -> dict[str, Any]:  # type: ignore[no-untyped-de
 def status(request: Request, _user: AuthContext = Depends(get_current_user)) -> dict[str, Any]:
     services = get_services(request)
     camera = services.camera.status()
+    cameras = services.camera_statuses()
     audio = services.audio.status()
     recorder = services.recorder.status()
     hub = services.hub.status()
@@ -68,6 +69,7 @@ def status(request: Request, _user: AuthContext = Depends(get_current_user)) -> 
         "server_time": iso_utc(utcnow()),
         "server_mono": time.monotonic(),
         "camera": camera,
+        "cameras": cameras,
         "audio": audio,
         "recording": recorder,
         "hub": hub,
@@ -94,6 +96,7 @@ def system_info(
     services = get_services(request)
     info = services.system.snapshot(refresh_public_ip=bool(refresh))
     info["camera"] = services.camera.status()
+    info["cameras"] = services.camera_statuses()
     info["audio"] = services.audio.status()
     info["recording"] = services.recorder.status()
     info["retention"] = services.retention.status()
@@ -101,9 +104,14 @@ def system_info(
     info["alerts"] = services.alerts.status()
     info["ddns"] = services.ddns.status()
     info["recordings"] = _recording_totals(services)
+    secondary = next(
+        (status for status in info["cameras"] if status.get("camera_id") == "secondary"), None
+    )
     info["health"] = {
         "database": services.db.check(),
         "camera_online": bool(info["camera"].get("online")),
+        "secondary_camera_enabled": bool(secondary and secondary.get("enabled")),
+        "secondary_camera_online": bool(secondary and secondary.get("online")),
         "audio_capturing": bool(info["audio"].get("capturing")),
         "recording_active": bool(info["recording"].get("active")),
         "viewers": info["hub"].get("viewers", 0),

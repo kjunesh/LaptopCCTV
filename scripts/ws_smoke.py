@@ -2,12 +2,16 @@
 
 Usage:
     python scripts/ws_smoke.py [base_url]
+
+Credentials default to the smoke-test account but can be overridden with
+LAPTOP_CCTV_SMOKE_USER and LAPTOP_CCTV_SMOKE_PASS.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import os
 import struct
 import sys
 
@@ -16,8 +20,9 @@ import websockets
 
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8099").rstrip("/")
 WS = BASE.replace("http://", "ws://").replace("https://", "wss://") + "/ws/live?profile=hi"
-USERNAME = "smokeadmin"
-PASSWORD = "SmokeTest12345"
+USERNAME = os.environ.get("LAPTOP_CCTV_SMOKE_USER", "smokeadmin")
+PASSWORD = os.environ.get("LAPTOP_CCTV_SMOKE_PASS", "SmokeTest12345")
+FRAMES_PER_CAMERA = 3
 
 
 async def main() -> int:
@@ -31,27 +36,54 @@ async def main() -> int:
         if hello.get("type") != "hello":
             print("FAIL: expected hello, got", hello)
             return 1
-        print("OK   hello:", {k: hello[k] for k in ("type", "server_mono", "camera") if k in hello})
+        protocol = hello.get("protocol", {})
+        if protocol.get("video") != "V:B>dQ":
+            print("FAIL: unexpected video protocol", protocol)
+            return 1
+        cameras = hello.get("cameras") or []
+        if not cameras:
+            print("FAIL: hello did not list any cameras")
+            return 1
+        enabled = {
+            camera.get("camera_index", 0): camera.get("camera_id", "primary")
+            for camera in cameras
+            if camera.get("enabled", True)
+        }
+        print("OK   hello:", {"viewer_id": hello.get("viewer_id"), "cameras": cameras})
         await socket.send(json.dumps({"type": "ping", "t": 1.0}))
 
-        video = audio = pong = 0
-        for _ in range(80):
+        video: dict[int, int] = {index: 0 for index in enabled}
+        audio = pong = 0
+        require_audio = bool(hello.get("audio", {}).get("enabled"))
+        for _ in range(200):
             message = await asyncio.wait_for(socket.recv(), timeout=10)
             if isinstance(message, bytes):
                 kind = chr(message[0])
                 if kind == "V":
-                    timestamp, frame_id = struct.unpack(">dQ", message[1:17])
-                    assert message[17:19] == b"\xff\xd8", "video payload is not JPEG"
-                    video += 1
-                    if video == 1:
-                        print(f"OK   first video frame: id={frame_id} ts={timestamp:.3f} bytes={len(message) - 17}")
+                    if len(message) < 18:
+                        print("FAIL: video frame is too short")
+                        return 1
+                    camera_index = message[1]
+                    timestamp, frame_id = struct.unpack(">dQ", message[2:18])
+                    if message[18:20] != b"\xff\xd8":
+                        print("FAIL: video payload is not JPEG")
+                        return 1
+                    if camera_index not in video:
+                        print("FAIL: frame for an unknown/disabled camera", camera_index)
+                        return 1
+                    video[camera_index] += 1
+                    if video[camera_index] == 1:
+                        print(
+                            f"OK   first frame camera={enabled[camera_index]} "
+                            f"id={frame_id} ts={timestamp:.3f} bytes={len(message) - 18}"
+                        )
                 elif kind == "A":
                     timestamp, sequence = struct.unpack(">dI", message[1:13])
                     pcm = message[13:]
-                    assert len(pcm) % 2 == 0 and pcm, "invalid PCM payload"
+                    if not pcm or len(pcm) % 2:
+                        print("FAIL: invalid PCM payload")
+                        return 1
                     audio += 1
-                    if audio == 1:
-                        print(f"OK   first audio packet: seq={sequence} ts={timestamp:.3f} samples={len(pcm) // 2}")
                 else:
                     print("FAIL: unknown binary kind", kind)
                     return 1
@@ -59,12 +91,20 @@ async def main() -> int:
                 payload = json.loads(message)
                 if payload.get("type") == "pong":
                     pong += 1
-            if video >= 5 and pong >= 1 and audio >= 3:
-                break
+
+            if all(count >= FRAMES_PER_CAMERA for count in video.values()) and pong >= 1:
+                if not require_audio or audio >= 2:
+                    break
 
         print(f"OK   frames={video} audio_packets={audio} pong={pong}")
-        if video < 3 or pong < 1 or audio < 2:
-            print("FAIL: insufficient frames, audio packets or no pong")
+        if any(count < FRAMES_PER_CAMERA for count in video.values()):
+            print("FAIL: insufficient frames from one or more cameras")
+            return 1
+        if pong < 1:
+            print("FAIL: no pong")
+            return 1
+        if require_audio and audio < 2:
+            print("FAIL: insufficient audio packets")
             return 1
 
         await socket.send(json.dumps({"type": "profile", "profile": "lo"}))

@@ -806,7 +806,15 @@ a { text-decoration: none; }
   gap: 1rem;
   align-items: start;
 }
+.camera-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+  gap: 1rem;
+}
+.camera-grid.single { grid-template-columns: minmax(0, 1fr); }
+.is-hidden { display: none !important; }
 .video-card {
+  container-type: inline-size;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-strong);
   background: #03060a;
@@ -898,6 +906,11 @@ a { text-decoration: none; }
 .video-btn:hover, .video-btn.active { color: #04130c; background: var(--accent); border-color: var(--accent); }
 .video-btn .bi { font-size: 0.9rem; }
 .video-controls .spacer { flex: 1; }
+@container (max-width: 380px) {
+  .video-btn { padding: 0.45rem; }
+  .video-btn .label { display: none; }
+  .video-controls { gap: 0.3rem; padding: 0.6rem 0.7rem 0.7rem; }
+}
 .recording-blink { animation: recBlink 1.7s steps(1) infinite; }
 @keyframes recBlink { 50% { opacity: 0.35; } }
 .live-statusbar {
@@ -1303,6 +1316,7 @@ a { text-decoration: none; }
   .topbar-title h1 { font-size: 0.98rem; }
   .app-footer span:nth-child(2) { display: none; }
   .live-side { grid-template-columns: 1fr; }
+  .camera-grid { grid-template-columns: 1fr; }
   .video-controls { flex-wrap: wrap; }
   .video-btn span.label { display: none; }
   .video-btn { padding: 0.42rem 0.5rem; }

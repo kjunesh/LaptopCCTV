@@ -3,7 +3,7 @@
 Laptop CCTV Server runs on Windows 10/11 (64-bit) with Python 3.12. There are
 two supported installation paths:
 
-1. **Installer (recommended for production):** `LaptopCCTV-Setup-1.0.0.exe`
+1. **Installer (recommended for production):** `LaptopCCTV-Setup-1.1.0.exe`
    installs the app, creates a virtual environment, registers the Windows
    service, opens the firewall and starts the setup wizard.
 2. **Manual / development:** clone or copy the project, create `.venv`, install
@@ -18,7 +18,8 @@ two supported installation paths:
   from <https://www.python.org/downloads/windows/> and enable **Add Python to
   PATH**.
 - A webcam and optional microphone. Test them in the Windows Camera app before
-  installing.
+  installing. A second camera can be enabled later for a simultaneous live
+  view; recording still uses the primary camera.
 - Enough free disk space for recordings. The default policy keeps 14 days and
   caps storage at 50 GB, but both are configurable.
 - A static LAN address or DHCP reservation for the laptop is recommended so the
@@ -37,7 +38,7 @@ python -m venv .venv
 
 `-Bundle` downloads Python 3.12 and Windows wheels into `installer\build` and
 produces an installer that can install without internet access. The output is
-`dist\LaptopCCTV-Setup-1.0.0.exe`.
+`dist\LaptopCCTV-Setup-1.1.0.exe`.
 
 Without `-Bundle`, the installer expects Python 3.12 and internet access on the
 target machine. See [installer/README.md](../installer/README.md).
@@ -51,7 +52,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\build_installer.
 
 ## Interactive install
 
-1. Run `LaptopCCTV-Setup-1.0.0.exe` as Administrator.
+1. Run `LaptopCCTV-Setup-1.1.0.exe` as Administrator.
 2. Choose the install directory (default `C:\Program Files\LaptopCCTV`).
 3. Keep the **desktop shortcut** and **Windows Firewall** tasks selected.
 4. Wait for **Configuring Laptop CCTV Server**. The installer:
@@ -72,7 +73,7 @@ deleted after setup completes.
 ## Silent install
 
 ```bat
-LaptopCCTV-Setup-1.0.0.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="desktopicon,firewall"
+LaptopCCTV-Setup-1.1.0.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="desktopicon,firewall"
 ```
 
 The service is still installed and started. No browser or token dialog opens.

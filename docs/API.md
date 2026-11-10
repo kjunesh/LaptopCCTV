@@ -48,7 +48,7 @@ Anonymous response:
 {
   "authenticated": false,
   "setup_required": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "public_url": ""
 }
 ```
@@ -132,7 +132,7 @@ curl -b "$COOKIE" -H "X-CSRF-Token: $CSRF" "$BASE/api/status"
 | --- | --- | --- | --- |
 | GET | `/api/settings` | admin | Full settings, secret mask/status, startup info, live status and UI options |
 | PUT | `/api/settings` | admin | Partial validated update; supports `clear_secrets` |
-| POST | `/api/camera/restart` | admin | Reopen the capture device |
+| POST | `/api/camera/restart?camera=primary\|secondary\|all` | admin | Reopen one or both capture devices |
 | POST | `/api/settings/test-alert` | admin | `{"channel":"telegram"}` or `{"channel":"email"}` |
 | POST | `/api/ddns/update` | admin | Force a DDNS update |
 
@@ -140,7 +140,8 @@ curl -b "$COOKIE" -H "X-CSRF-Token: $CSRF" "$BASE/api/status"
 
 ```json
 {
-  "camera": {"source": "1", "width": 1920, "height": 1080},
+  "camera": {"source": "2", "width": 1920, "height": 1080},
+  "secondary_camera": {"enabled": true, "source": "0", "name": "Laptop Webcam"},
   "recording": {"mode": "continuous", "segment_minutes": 15},
   "clear_secrets": ["ddns.password"]
 }
@@ -269,13 +270,16 @@ directory.
 `/healthz` (unauthenticated) returns only:
 
 ```json
-{"status": "ok", "version": "1.0.0", "uptime_s": 123, "camera_online": true}
+{"status": "ok", "version": "1.1.0", "uptime_s": 123, "camera_online": true}
 ```
 
-Use `/api/status` for the dashboard and monitoring. It includes camera online
-state, FPS, resolution, motion, recorder queue, viewer counts, disk usage,
-recording totals and alert counters. See the response shape in the dashboard
-JavaScript or Swagger when `LAPTOP_CCTV_DOCS=1`.
+Use `/api/status` for the dashboard and monitoring. It includes `camera` (the
+primary feed) and `cameras` (primary plus the optional secondary feed), with
+online state, FPS, resolution, motion, recorder queue, viewer counts, disk
+usage, recording totals and alert counters. `/api/system/info` also reports
+`health.secondary_camera_enabled` and `health.secondary_camera_online`. See the
+response shape in the dashboard JavaScript or Swagger when
+`LAPTOP_CCTV_DOCS=1`.
 
 ## Streaming
 
@@ -298,24 +302,38 @@ The first text message is `hello`:
   "profile": "hi",
   "server_mono": 123456.789,
   "server_time": 1762092077.123,
-  "camera": {"online": true, "name": "Front Door", "width": 1280, "height": 720,
+  "camera": {"camera_id": "primary", "camera_index": 0, "enabled": true,
+             "online": true, "name": "Front Door", "width": 1280, "height": 720,
              "fps": 15, "simulated": false, "motion": {"enabled": true, "...": "..."}},
+  "cameras": [
+    {"camera_id": "primary", "camera_index": 0, "enabled": true, "online": true,
+     "name": "Front Door", "width": 1280, "height": 720, "fps": 15},
+    {"camera_id": "secondary", "camera_index": 1, "enabled": true, "online": true,
+     "name": "Laptop Webcam", "width": 1280, "height": 720, "fps": 10}
+  ],
   "audio": {"enabled": true, "sample_rate": 16000, "channels": 1},
-  "protocol": {"video": "V:>dQ", "audio": "A:>dI", "sample_rate": 16000}
+  "protocol": {"video": "V:B>dQ", "audio": "A:>dI", "sample_rate": 16000}
 }
 ```
+
+`camera` mirrors the primary entry in `cameras` for backwards compatibility.
+The optional secondary feed appears in `cameras` with `"camera_id":
+"secondary"`. When it is disabled it is reported with `"enabled": false` and
+`"online": false`; no secondary frames are sent.
 
 Binary video message layout (big endian):
 
 ```text
 byte 0      'V' (0x56)
-bytes 1-8   timestamp: float64, server monotonic seconds
-bytes 9-16  frame_id: uint64
-bytes 17-   JPEG bytes
+byte 1      camera index: 0 = primary, 1 = secondary
+bytes 2-9   timestamp: float64, server monotonic seconds
+bytes 10-17 frame_id: uint64
+bytes 18-   JPEG bytes
 ```
 
-`_VIDEO_HEADER = struct.Struct(">dQ")` is 16 bytes, so the JPEG starts at
-offset 17.
+`_VIDEO_HEADER = struct.Struct(">dQ")` is 16 bytes; the camera byte precedes it,
+so the JPEG starts at offset 18. Both cameras share one WebSocket and the same
+timestamp clock.
 
 Binary audio message layout:
 
@@ -355,24 +373,25 @@ the socket closes.
 ### MJPEG fallback
 
 ```text
-GET /api/stream/mjpeg?profile=lo
+GET /api/stream/mjpeg?profile=lo&camera=primary|secondary
 ```
 
 Authenticated with the session cookie. Returns
 `multipart/x-mixed-replace; boundary=laptopcctvframe`. Each part has
 `Content-Type: image/jpeg`, `Content-Length` and `X-Frame-Timestamp` headers.
 This works in `<img>` tags and external players that support MJPEG; it has no
-audio. Use the low profile on slow links.
+audio. Use the low profile on slow links. `camera` defaults to `primary`;
+requesting `secondary` while it is disabled returns `503`.
 
 ### Snapshot
 
 ```text
-GET /api/stream/snapshot.jpg?quality=90&width=0
+GET /api/stream/snapshot.jpg?quality=90&width=0&camera=primary|secondary
 ```
 
-Returns the latest camera frame as JPEG. `quality` is clamped to 40-95;
-`width` is optional and must be at least 160. Returns `503` before the first
-frame arrives.
+Returns the latest frame from the requested camera as JPEG. `quality` is
+clamped to 40-95; `width` is optional and must be at least 160. Returns `503`
+before the first frame arrives or when the secondary camera is disabled.
 
 ### Stream status
 
@@ -380,8 +399,9 @@ frame arrives.
 GET /api/stream/status
 ```
 
-Returns `camera`, `audio` and `hub` sections, including viewer counts and
-per-client statistics. This is useful for diagnosing dropped frames.
+Returns `camera` (primary), `cameras`, `secondary_camera`, `audio` and `hub`
+sections, including viewer counts and per-client statistics. This is useful for
+diagnosing dropped frames.
 
 ## Pages
 
@@ -432,10 +452,11 @@ ws.onmessage = (event) => {
   const view = new DataView(event.data);
   const kind = String.fromCharCode(view.getUint8(0));
   if (kind === "V") {
-    const timestamp = view.getFloat64(1);
-    const frameId = view.getBigUint64(9);
-    const jpeg = new Blob([new Uint8Array(event.data, 17)], { type: "image/jpeg" });
-    // draw jpeg and use timestamp/frameId for scheduling
+    const cameraIndex = view.getUint8(1);
+    const timestamp = view.getFloat64(2);
+    const frameId = view.getBigUint64(10);
+    const jpeg = new Blob([new Uint8Array(event.data, 18)], { type: "image/jpeg" });
+    // cameraIndex 0 = primary, 1 = secondary; draw and schedule per feed
   }
 });
 ```
@@ -446,9 +467,11 @@ reconnects when it becomes visible.
 
 ## Versioning and compatibility
 
-The API is version 1 for the 1.0.0 release. Breaking changes will increment the
-application version. The WebSocket binary layout is fixed by `>dQ` / `>dI`;
-check the `hello.protocol` fields rather than assuming a future layout.
+The API is version 1 and has been stable since the 1.0.0 release; 1.1.0 added
+the dual-camera fields and the camera byte in video frames. Breaking changes
+will increment the application version. The WebSocket binary layout is fixed by
+`V:B>dQ` / `>dI`; check the `hello.protocol` fields rather than assuming a
+future layout.
 
 The server does not implement CORS. Browser clients must be served from the
 same origin. Native clients can call the API directly but must handle cookies

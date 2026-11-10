@@ -138,7 +138,7 @@ def test_setup_creates_admin_and_session(admin, paths: AppPaths) -> None:
 
     dashboard = client.get("/dashboard")
     assert dashboard.status_code == 200
-    assert "Laptop CCTV" in dashboard.text
+    assert "Lycandrone Server" in dashboard.text
 
     root = client.get("/", follow_redirects=False)
     assert root.status_code == 303
@@ -462,9 +462,13 @@ def test_system_logs_and_audit(admin) -> None:
     status = client.get("/api/status")
     assert status.status_code == 200
     status_payload = status.json()
-    for key in ("camera", "audio", "recording", "hub", "disk", "network", "environment"):
+    for key in ("camera", "cameras", "audio", "recording", "hub", "disk", "network", "environment"):
         assert key in status_payload
     assert status_payload["ok"] is True
+    assert [camera["camera_id"] for camera in status_payload["cameras"]] == [
+        "primary",
+        "secondary",
+    ]
 
     info = client.get("/api/system/info")
     assert info.status_code == 200
@@ -510,6 +514,27 @@ def test_system_logs_and_audit(admin) -> None:
 # ----------------------------------------------------------------- websocket
 
 
+def test_stream_status_and_snapshot_camera_selection(admin) -> None:
+    client, _csrf, _user = admin
+
+    stream_status = client.get("/api/stream/status")
+    assert stream_status.status_code == 200
+    payload = stream_status.json()
+    assert [camera["camera_id"] for camera in payload["cameras"]] == ["primary", "secondary"]
+    assert payload["secondary_camera"]["enabled"] is False
+    assert payload["secondary_camera"]["online"] is False
+
+    primary = client.get("/api/stream/snapshot.jpg")
+    assert primary.status_code == 200
+    assert primary.headers["content-type"] == "image/jpeg"
+
+    secondary = client.get("/api/stream/snapshot.jpg", params={"camera": "secondary"})
+    assert secondary.status_code == 503
+
+    invalid = client.get("/api/stream/snapshot.jpg", params={"camera": "front"})
+    assert invalid.status_code == 400
+
+
 def test_websocket_requires_a_session(client) -> None:
     with pytest.raises(WebSocketDisconnect) as excinfo:
         with client.websocket_connect("/ws/live?profile=lo&audio=false"):
@@ -526,8 +551,11 @@ def test_websocket_hello_and_protocol(admin) -> None:
         assert hello["profile"] == "lo"
         assert hello["viewer_id"]
         assert hello["camera"]["name"]
+        assert [camera["camera_id"] for camera in hello["cameras"]] == ["primary", "secondary"]
+        assert hello["cameras"][0]["enabled"] is True
+        assert hello["cameras"][1]["enabled"] is False
         assert hello["protocol"] == {
-            "video": "V:>dQ",
+            "video": "V:B>dQ",
             "audio": "A:>dI",
             "sample_rate": 16000,
         }

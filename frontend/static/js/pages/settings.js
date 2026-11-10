@@ -162,13 +162,53 @@ export async function init(ctx) {
               ${numField("camera.low_stream_quality", "Low-bandwidth quality", 30, 90, 1)}
               ${numField("camera.snapshot_quality", "Snapshot quality", 50, 95, 1, "JPEG quality for snapshots and thumbnails.")}
             </div>
+
+            <hr class="hr-soft my-3">
+            <div class="settings-card-head">
+              <h3><i class="bi bi-camera-video-fill me-2"></i>Secondary camera</h3>
+              <p>Optional second feed shown beside the primary camera in Live view. Recording, motion events, alerts and audio stay on the primary camera.</p>
+            </div>
+            <div class="row g-3">
+              ${checkField("secondary_camera.enabled", "Enable secondary camera", "Starts a second capture device for live view.", "col-sm-6 col-xl-3")}
+              ${textField("secondary_camera.name", "Camera name", "Shown on the secondary live tile.", "Laptop Webcam")}
+              ${textField("secondary_camera.source", "Video source", "Use a different device index from the primary camera (for example 0 or 2).", "1")}
+              ${selectField("secondary_camera.backend", "Capture backend", [
+                { value: "auto", label: "Auto (recommended)" },
+                { value: "dshow", label: "DirectShow" },
+                { value: "msmf", label: "Media Foundation" },
+                { value: "any", label: "Any" },
+              ], "DirectShow is often the most compatible with USB webcams.")}
+              <div class="col-sm-6 col-xl-4">
+                <label class="form-label" for="secondaryCameraPreset">Resolution preset</label>
+                <select class="form-select" id="secondaryCameraPreset"></select>
+                <div class="form-text">Choose a preset or enter a custom width and height.</div>
+              </div>
+              ${numField("secondary_camera.width", "Width", 320, 3840, 2, "Pixels; rounded down to an even number.")}
+              ${numField("secondary_camera.height", "Height", 240, 2160, 2, "Pixels; rounded down to an even number.")}
+              ${numField("secondary_camera.fps", "Camera FPS", 1, 60, 1, "Keep both cameras within the laptop's USB and CPU budget.")}
+              ${textField("secondary_camera.fourcc", "Pixel format (fourcc)", "MJPG is recommended for high resolutions. Leave empty to use the driver default.", "MJPG")}
+              ${numField("secondary_camera.stream_fps", "Live stream FPS", 1, 30, 1, "Frames sent to live viewers.")}
+              ${numField("secondary_camera.jpeg_quality", "Live JPEG quality", 40, 95, 1, "Higher quality uses more bandwidth.")}
+              ${numField("secondary_camera.low_stream_width", "Low-bandwidth width", 320, 1280, 2, "Width for phone / slow-network viewers.")}
+              ${numField("secondary_camera.low_stream_fps", "Low-bandwidth FPS", 1, 15, 1)}
+              ${numField("secondary_camera.low_stream_quality", "Low-bandwidth quality", 30, 90, 1)}
+              ${numField("secondary_camera.snapshot_quality", "Snapshot quality", 50, 95, 1, "JPEG quality for secondary snapshots.")}
+            </div>
+            <div class="hint-box mt-3"><i class="bi bi-info-circle"></i><span>The primary and secondary cameras must use different sources. A USB webcam that is open in the Windows Camera app cannot be used by the service.</span></div>
+
             <hr class="hr-soft my-3">
             <div class="section-head">
-              <div><h3>Pipeline status</h3><p>Live state of the capture device and video encoder.</p></div>
-              <button class="btn btn-ghost btn-sm" type="button" id="settingsRestartCamera"><i class="bi bi-arrow-repeat me-2"></i>Restart camera</button>
+              <div><h3>Primary pipeline status</h3><p>Live state of the recording camera and video encoder.</p></div>
+              <button class="btn btn-ghost btn-sm" type="button" id="settingsRestartCamera"><i class="bi bi-arrow-repeat me-2"></i>Restart primary</button>
             </div>
             <div class="readonly-grid" id="cameraStatusGrid"></div>
             <div id="cameraStatusError"></div>
+            <div class="section-head mt-3">
+              <div><h3>Secondary pipeline status</h3><p>Live state of the second capture device.</p></div>
+              <button class="btn btn-ghost btn-sm" type="button" id="settingsRestartSecondaryCamera"><i class="bi bi-arrow-repeat me-2"></i>Restart secondary</button>
+            </div>
+            <div class="readonly-grid" id="secondaryCameraStatusGrid"></div>
+            <div id="secondaryCameraStatusError"></div>
           </div>
 
           <div class="settings-card settings-section" data-section="audio">
@@ -473,13 +513,22 @@ export async function init(ctx) {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function renderCameraStatus(camera) {
-    const grid = byId("cameraStatusGrid");
+  function renderCameraStatus(camera, gridId = "cameraStatusGrid", errorId = "cameraStatusError") {
+    const grid = byId(gridId);
     if (!grid) return;
-    const online = Boolean(camera.online);
+    const enabled = camera.enabled !== false;
+    const online = enabled && Boolean(camera.online);
     const ffmpeg = camera.ffmpeg || ffmpegPath || "—";
+    let state;
+    if (!enabled) {
+      state = '<span class="badge-soft muted">Disabled</span>';
+    } else if (online) {
+      state = '<span class="badge-soft ok"><span class="status-dot status-dot-ok"></span>Online</span>';
+    } else {
+      state = '<span class="badge-soft danger"><span class="status-dot status-dot-danger"></span>Offline</span>';
+    }
     grid.innerHTML = [
-      readonlyItem("State", online ? '<span class="badge-soft ok"><span class="status-dot status-dot-ok"></span>Online</span>' : '<span class="badge-soft danger"><span class="status-dot status-dot-danger"></span>Offline</span>'),
+      readonlyItem("State", state),
       readonlyItem("Device", ctx.esc(camera.simulated ? `${camera.name} (simulator)` : camera.name || "—")),
       readonlyItem("Source", `<span class="mono">${ctx.esc(camera.source || "—")}</span>`),
       readonlyItem("Resolution", ctx.esc(`${camera.width || "—"} × ${camera.height || "—"}`)),
@@ -488,9 +537,13 @@ export async function init(ctx) {
       readonlyItem("Last frame", camera.last_frame_age_s === null || camera.last_frame_age_s === undefined ? "—" : `${ctx.esc(camera.last_frame_age_s)}s ago`),
       readonlyItem("Video encoder", ctx.esc(ffmpeg)),
     ].join("");
-    const error = byId("cameraStatusError");
+    const error = byId(errorId);
     if (error) {
-      error.innerHTML = camera.error ? `<div class="hint-box warning mt-3"><i class="bi bi-exclamation-triangle"></i><span>${ctx.esc(camera.error)}</span></div>` : "";
+      if (!enabled) {
+        error.innerHTML = '<div class="hint-box mt-3"><i class="bi bi-info-circle"></i><span>Enable this camera above to start the second live feed.</span></div>';
+      } else {
+        error.innerHTML = camera.error ? `<div class="hint-box warning mt-3"><i class="bi bi-exclamation-triangle"></i><span>${ctx.esc(camera.error)}</span></div>` : "";
+      }
     }
   }
 
@@ -593,13 +646,37 @@ export async function init(ctx) {
     }
   }
 
-  function populatePresets(options) {
-    const select = byId("cameraPreset");
+  function populatePresets(selectId, options) {
+    const select = byId(selectId);
     if (!select) return;
     const presets = options || [];
     select.innerHTML = ['<option value="">Custom resolution</option>']
       .concat(presets.map((preset) => `<option value="${preset.width}x${preset.height}">${ctx.esc(preset.label)}</option>`))
       .join("");
+  }
+
+  function syncPreset(selectId, camera) {
+    const select = byId(selectId);
+    if (!select) return;
+    const match = Array.from(select.options).find(
+      (option) => option.value === `${camera.width}x${camera.height}`
+    );
+    select.value = match ? match.value : "";
+  }
+
+  function wirePreset(selectId, prefix) {
+    const select = byId(selectId);
+    if (!select) return;
+    select.addEventListener("change", (event) => {
+      const value = event.target.value;
+      if (!value) return;
+      const [width, height] = value.split("x").map((item) => Number(item));
+      const widthInput = form.querySelector(`[data-setting="${prefix}.width"]`);
+      const heightInput = form.querySelector(`[data-setting="${prefix}.height"]`);
+      if (widthInput) widthInput.value = String(width);
+      if (heightInput) heightInput.value = String(height);
+      markDirty(true);
+    });
   }
 
   async function load() {
@@ -612,17 +689,26 @@ export async function init(ctx) {
       ffmpegPath = data.status?.ffmpeg || "";
       setValues(data.settings || {});
       renderAudioDevices(data.status?.audio_devices, data.settings?.audio?.device);
-      renderCameraStatus({ ...(data.status?.camera || {}), ffmpeg: data.status?.ffmpeg });
+      const cameras = Array.isArray(data.status?.cameras) ? data.status.cameras : [];
+      const primaryStatus =
+        cameras.find((camera) => camera.camera_id === "primary") || data.status?.camera || {};
+      const secondaryStatus =
+        cameras.find((camera) => camera.camera_id === "secondary") ||
+        data.status?.secondary_camera ||
+        {};
+      renderCameraStatus({ ...primaryStatus, ffmpeg: data.status?.ffmpeg });
+      renderCameraStatus(
+        { ...secondaryStatus, ffmpeg: data.status?.ffmpeg },
+        "secondaryCameraStatusGrid",
+        "secondaryCameraStatusError"
+      );
       renderAudioStatus(data.status?.audio || {});
-      renderMotionStatus(data.status?.camera?.motion || {});
+      renderMotionStatus(primaryStatus.motion || {});
       renderServerConfig(data.startup || {});
-      populatePresets(data.options?.resolutions);
-      const camera = data.settings?.camera || {};
-      const preset = byId("cameraPreset");
-      if (preset) {
-        const match = Array.from(preset.options).find((option) => option.value === `${camera.width}x${camera.height}`);
-        preset.value = match ? match.value : "";
-      }
+      populatePresets("cameraPreset", data.options?.resolutions);
+      populatePresets("secondaryCameraPreset", data.options?.resolutions);
+      syncPreset("cameraPreset", data.settings?.camera || {});
+      syncPreset("secondaryCameraPreset", data.settings?.secondary_camera || {});
       markDirty(false);
       loadNetwork(false);
       showSection((location.hash || "#camera").slice(1), false);
@@ -680,37 +766,37 @@ export async function init(ctx) {
     markDirty(true);
   });
 
-  byId("cameraPreset").addEventListener("change", (event) => {
-    const value = event.target.value;
-    if (!value) return;
-    const [width, height] = value.split("x").map((item) => Number(item));
-    const widthInput = form.querySelector('[data-setting="camera.width"]');
-    const heightInput = form.querySelector('[data-setting="camera.height"]');
-    if (widthInput) widthInput.value = String(width);
-    if (heightInput) heightInput.value = String(height);
-    markDirty(true);
-  });
+  wirePreset("cameraPreset", "camera");
+  wirePreset("secondaryCameraPreset", "secondary_camera");
 
   document.querySelectorAll(".settings-nav [data-section]").forEach((button) => {
     button.addEventListener("click", () => showSection(button.dataset.section));
   });
 
-  byId("settingsRestartCamera").addEventListener("click", async (event) => {
+  async function restartPipeline(button, target) {
+    const label = target === "secondary" ? "secondary camera" : "primary camera";
     const confirmed = await ctx.confirmDialog({
-      title: "Restart the camera?",
+      title: `Restart the ${label}?`,
       message: "The capture device is reopened. Live view and recording pause briefly.",
       confirmText: "Restart",
     });
     if (!confirmed) return;
-    const button = event.currentTarget;
     ctx.setBusy(button, true, "Restarting…");
     try {
-      await ctx.api("/api/camera/restart", { method: "POST" });
-      ctx.toast("Camera restart requested.", "success");
+      await ctx.api(`/api/camera/restart?camera=${target}`, { method: "POST" });
+      ctx.toast(`${label[0].toUpperCase()}${label.slice(1)} restart requested.`, "success");
       setTimeout(async () => {
         try {
           const status = await ctx.api("/api/status");
-          renderCameraStatus({ ...status.camera, ffmpeg: ffmpegPath });
+          const cameras = Array.isArray(status.cameras) ? status.cameras : [];
+          renderCameraStatus(
+            { ...(cameras.find((camera) => camera.camera_id === "primary") || status.camera || {}), ffmpeg: ffmpegPath }
+          );
+          renderCameraStatus(
+            { ...(cameras.find((camera) => camera.camera_id === "secondary") || {}), ffmpeg: ffmpegPath },
+            "secondaryCameraStatusGrid",
+            "secondaryCameraStatusError"
+          );
         } catch (error) {
           /* ignore */
         }
@@ -720,7 +806,14 @@ export async function init(ctx) {
     } finally {
       ctx.setBusy(button, false);
     }
-  });
+  }
+
+  byId("settingsRestartCamera").addEventListener("click", (event) =>
+    restartPipeline(event.currentTarget, "primary")
+  );
+  byId("settingsRestartSecondaryCamera").addEventListener("click", (event) =>
+    restartPipeline(event.currentTarget, "secondary")
+  );
 
   document.querySelectorAll("[data-test-alert]").forEach((button) => {
     button.addEventListener("click", async () => {

@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Optional
 
 from . import __version__
 from .alerts import AlertService
@@ -31,6 +32,7 @@ class AppServices:
     audio: AudioManager
     recorder: Recorder
     camera: CameraManager
+    camera_secondary: Optional[CameraManager]
     retention: RetentionService
     hub: LiveHub
     alerts: AlertService
@@ -45,3 +47,20 @@ class AppServices:
     @property
     def uptime_seconds(self) -> float:
         return max(0.0, time.monotonic() - self.started_mono)
+
+    def camera_statuses(self) -> list[dict]:
+        """Return the primary feed plus the optional secondary feed."""
+
+        primary = self.camera.status()
+        primary["enabled"] = True
+        statuses = [primary]
+        secondary = self.camera_secondary
+        if secondary is not None:
+            status = secondary.status()
+            enabled = bool(self.settings.get().secondary_camera.enabled)
+            status["enabled"] = enabled
+            if not enabled:
+                status["online"] = False
+                status["error"] = "Secondary camera is disabled"
+            statuses.append(status)
+        return statuses

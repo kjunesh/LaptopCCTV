@@ -148,7 +148,7 @@ Common entries:
 
 ```text
 Laptop CCTV Server starting
-Starting Laptop CCTV Server 1.0.0 from C:\Program Files\LaptopCCTV\config\config.json
+Starting Laptop CCTV Server 1.1.0 from C:\Program Files\LaptopCCTV\config\config.json
 Listening on http://0.0.0.0:8080 (TLS off)
 Stop requested; shutting down the CCTV server
 ```

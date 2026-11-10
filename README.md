@@ -9,17 +9,22 @@ and a Windows service that starts at boot without a signed-in user.
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?logo=windows&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)
 
-> **Status:** Version 1.0.0. The application, dashboard, recording pipeline,
-> WebSocket A/V, Windows service host and installer sources are included. The
-> camera pipeline was validated with the built-in simulator and a real
-> microphone; validate webcam access on your target laptop, especially when
-> running as a Windows service (see [Session 0](#known-limitations)).
+> **Status:** Version 1.1.0. The application, dashboard, recording pipeline,
+> WebSocket A/V (including dual live cameras), Windows service host and
+> installer sources are included. The camera pipeline was validated with the
+> built-in simulator, a real microphone and two physical cameras; validate
+> webcam access on your target laptop, especially when running as a Windows
+> service (see [Session 0](#known-limitations)).
 
 ## Features
 
 - **Live view** – timestamped JPEG frames over WebSocket with a jitter buffer,
   optional 16 kHz PCM audio, profile switching (`hi` / `lo`) and an MJPEG
-  fallback for external players.
+  fallback for external players. An optional second camera can be shown beside
+  the primary feed; both feeds share one WebSocket connection.
+- **Dual cameras** – use the built-in webcam and a USB camera at the same time.
+  Recording, motion detection, alerts and audio stay on the primary camera;
+  the secondary camera is live-view only.
 - **Recording** – continuous or motion-triggered H.264/AAC MP4 files with
   post-roll, thumbnails, snapshots and event links. Uses the bundled
   `imageio-ffmpeg` binary and falls back to OpenCV when ffmpeg is unavailable.
@@ -47,7 +52,7 @@ and a Windows service that starts at boot without a signed-in user.
 | --- | --- |
 | Operating system | Windows 10 or Windows 11, 64-bit |
 | Python | 3.12.x, 64-bit |
-| Camera | Built-in webcam or USB UVC camera (DirectShow/MSMF) |
+| Camera | One or two built-in/USB UVC cameras (DirectShow/MSMF) |
 | Microphone | Optional; any Windows capture device |
 | Disk | ~1 GB for the app and dependencies, plus recording space |
 | Browser | Current Chrome, Edge, Firefox or Safari |
@@ -84,7 +89,9 @@ python backend\run.py --print-url
 
 The default camera source is `0` (the first DirectShow/MSMF camera). Change it
 in **Settings → Camera**, or set `camera.source` to an RTSP/HTTP URL or
-`simulator` with `backend\manage.py`.
+`simulator` with `backend\manage.py`. To add a second live feed, enable
+**Settings → Camera → Secondary camera** and give it a different source index,
+such as the integrated webcam while a USB camera remains primary.
 
 ## Install as a Windows service
 
@@ -94,7 +101,7 @@ in **Settings → Camera**, or set `camera.source` to an RTSP/HTTP URL or
 
 # Or build and run the installer:
 .\installer\build_installer.ps1 -Bundle
-dist\LaptopCCTV-Setup-1.0.0.exe
+dist\LaptopCCTV-Setup-1.1.0.exe
 ```
 
 If PowerShell blocks local scripts with *"running scripts is disabled on this
@@ -106,7 +113,7 @@ installer\build_installer.cmd -Bundle
 ```
 
 The offline build in `dist\` includes Python 3.12.10 and 34 wheels. Verify it
-with `Get-FileHash dist\LaptopCCTV-Setup-1.0.0.exe -Algorithm SHA256`; the
+with `Get-FileHash dist\LaptopCCTV-Setup-1.1.0.exe -Algorithm SHA256`; the
 expected checksum is recorded in `dist\SHA256SUMS.txt`.
 
 The installer places the application in `C:\Program Files\LaptopCCTV`, stores
@@ -117,7 +124,7 @@ See [docs/INSTALL.md](docs/INSTALL.md) and [installer/README.md](installer/READM
 Silent install:
 
 ```bat
-LaptopCCTV-Setup-1.0.0.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="desktopicon,firewall"
+LaptopCCTV-Setup-1.1.0.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="desktopicon,firewall"
 ```
 
 ## First-run checklist
@@ -274,8 +281,10 @@ Interactive OpenAPI docs are disabled by default. Start with
 - **HTTPS certificates:** the app serves a certificate you provide. It does not
   automatically obtain Let's Encrypt certificates. Use a reverse proxy or
   `win-acme` if you need automatic renewal.
-- **Single camera:** the schema and UI are camera-aware, but the current
-  capture pipeline runs one camera source at a time.
+- **Two-camera recording:** only the primary camera is recorded, motion
+  detected, alerted and paired with audio. The secondary camera is for live
+  viewing and snapshots. Both cameras must use different sources and share the
+  laptop's USB/CPU budget.
 - **ONVIF:** not implemented; RTSP/HTTP sources are supported as camera input.
 
 ## Documentation
@@ -294,4 +303,4 @@ Interactive OpenAPI docs are disabled by default. Start with
 
 ## Version
 
-Laptop CCTV Server 1.0.0 · built for Windows 10/11 · Python 3.12.
+Laptop CCTV Server 1.1.0 · built for Windows 10/11 · Python 3.12.

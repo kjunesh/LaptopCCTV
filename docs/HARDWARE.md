@@ -109,6 +109,43 @@ a trusted LAN; the URL is stored in the database and displayed in the settings
 API. Prefer a camera account limited to streaming. ONVIF discovery/PTZ is not
 implemented.
 
+### Using two cameras
+
+The built-in webcam and a USB camera can run together. Keep the better camera
+as the primary (recorded) source and use the other for the live-only secondary
+feed:
+
+```json
+{
+  "camera": { "source": "2", "backend": "dshow", "width": 1280, "height": 720, "fps": 15 },
+  "secondary_camera": {
+    "enabled": true,
+    "name": "Laptop Webcam",
+    "source": "0",
+    "backend": "dshow",
+    "width": 1280,
+    "height": 720,
+    "fps": 10,
+    "stream_fps": 8,
+    "fourcc": "MJPG"
+  }
+}
+```
+
+- Use device indexes reported by DirectShow/OpenCV; they are not always the
+  same as the Windows Camera app order. Try `0`, `1`, `2`, ... until each
+  camera opens. A virtual camera (for example OBS or TranScreen) may occupy an
+  index too.
+- The two sources must differ. The settings API rejects enabling the secondary
+  camera with the primary camera's source.
+- Every open camera consumes USB bandwidth and CPU. Two 720p MJPG feeds at
+  10-15 fps are usually fine on USB 3; two 1080p feeds may not be.
+- Recording, motion detection, alerts and audio are attached to the primary
+  camera. The secondary feed appears only in Live view and its snapshot
+  endpoint.
+- The Windows Camera app, Teams or a browser tab can hold a camera open and
+  prevent the service from using it. Close them before starting the service.
+
 ## Microphone
 
 - Any Windows capture device works if `sounddevice` can open it.

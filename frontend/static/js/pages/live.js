@@ -1,7 +1,13 @@
-/* Live view: timestamped WebSocket A/V, motion status and quick actions. */
+/* Live view: two camera feeds over one WebSocket, with audio and quick actions. */
 
 const SYNC_DELAY = 0.14;
 const MAX_FRAME_QUEUE = 8;
+const CAMERA_FEEDS = [
+  { id: "primary", index: 0, label: "Primary" },
+  { id: "secondary", index: 1, label: "Secondary" },
+];
+
+let activeFeeds = {};
 
 function byId(id) {
   return document.getElementById(id);
@@ -28,6 +34,310 @@ function setStatusIcon(element, tone) {
   element.className = `icon ${tone || ""}`.trim();
 }
 
+function syncGridLayout() {
+  const grid = byId("cameraGrid");
+  if (!grid) return;
+  const visible = Object.values(activeFeeds).filter((feed) => feed.enabled).length;
+  grid.classList.toggle("single", visible <= 1);
+}
+
+async function decodeFrame(blob) {
+  if (typeof window.createImageBitmap === "function") {
+    return await window.createImageBitmap(blob);
+  }
+  return await new Promise((resolve, reject) => {
+    const image = new Image();
+    const url = URL.createObjectURL(blob);
+    image.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(image);
+    };
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("Could not decode the frame"));
+    };
+    image.src = url;
+  });
+}
+
+function cameraCard(meta, isPrimary) {
+  return `<div class="video-card camera-card" id="cameraCard_${meta.id}" data-camera="${meta.id}">
+    <div class="video-stage" id="videoStage_${meta.id}">
+      <canvas id="videoCanvas_${meta.id}" width="1280" height="720" aria-label="${meta.label} camera video"></canvas>
+      <div class="video-idle" id="videoIdle_${meta.id}">
+        <div class="idle-icon"><i class="bi bi-camera-video${isPrimary ? "" : "-fill"}"></i></div>
+        <h3>${isPrimary ? "Connecting to the primary camera" : "Secondary camera is off"}</h3>
+        <p id="videoIdleText_${meta.id}">${isPrimary ? "The live stream will appear here as soon as the camera produces frames." : "Enable the secondary camera in Settings to see this feed."}</p>
+      </div>
+      <div class="video-top">
+        <span class="badge-soft muted" id="liveBadge_${meta.id}"><span class="status-dot status-dot-muted"></span>Connecting</span>
+        <span class="badge-soft muted" id="cameraBadge_${meta.id}">${meta.label} camera</span>
+        <span class="badge-soft muted" id="recBadge_${meta.id}">${isPrimary ? "Idle" : "Live view only"}</span>
+        <div class="video-top-spacer"></div>
+        <span class="badge-soft muted" id="clock_${meta.id}">--:--:--</span>
+      </div>
+      <div class="video-controls">
+        ${isPrimary ? `<button class="video-btn" type="button" id="audioBtn" aria-pressed="false" title="Enable live audio">
+          <i class="bi bi-volume-mute"></i><span class="label">Audio off</span>
+        </button>
+        <button class="video-btn" type="button" id="qualityBtn" title="Switch both feeds between high and low bandwidth">
+          <i class="bi bi-badge-hd"></i><span class="label" id="qualityLabel">HD</span>
+        </button>` : ""}
+        <button class="video-btn" type="button" data-snapshot="${meta.id}" title="Save a ${meta.label.toLowerCase()} camera snapshot">
+          <i class="bi bi-camera"></i><span class="label">Snapshot</span>
+        </button>
+        <span class="spacer"></span>
+        <button class="video-btn" type="button" data-fullscreen="${meta.id}" title="Toggle full screen">
+          <i class="bi bi-arrows-fullscreen"></i><span class="label">Full screen</span>
+        </button>
+      </div>
+    </div>
+    <div class="live-statusbar">
+      <span><strong id="fps_${meta.id}">0</strong> fps</span>
+      <span class="divider"></span>
+      <span>Latency <strong id="latency_${meta.id}">—</strong></span>
+      <span class="divider"></span>
+      <span>Bitrate <strong id="bitrate_${meta.id}">—</strong></span>
+      <span class="divider"></span>
+      <span id="feedLabel_${meta.id}">${meta.label}</span>
+      <span class="ms-auto" id="resolution_${meta.id}">—</span>
+    </div>
+  </div>`;
+}
+
+class CameraFeed {
+  constructor(meta) {
+    this.id = meta.id;
+    this.index = meta.index;
+    this.label = meta.label;
+    this.card = byId(`cameraCard_${meta.id}`);
+    this.stage = byId(`videoStage_${meta.id}`);
+    this.canvas = byId(`videoCanvas_${meta.id}`);
+    this.drawing = this.canvas.getContext("2d", { alpha: false });
+    this.idle = byId(`videoIdle_${meta.id}`);
+    this.idleTitle = this.idle ? this.idle.querySelector("h3") : null;
+    this.idleText = byId(`videoIdleText_${meta.id}`);
+    this.badge = byId(`liveBadge_${meta.id}`);
+    this.nameBadge = byId(`cameraBadge_${meta.id}`);
+    this.recBadge = byId(`recBadge_${meta.id}`);
+    this.clockLabel = byId(`clock_${meta.id}`);
+    this.fpsLabel = byId(`fps_${meta.id}`);
+    this.latencyLabel = byId(`latency_${meta.id}`);
+    this.bitrateLabel = byId(`bitrate_${meta.id}`);
+    this.resolutionLabel = byId(`resolution_${meta.id}`);
+    this.lastFrameLabel = byId(`lastFrame_${meta.id}`);
+    this.queue = [];
+    this.decodeCount = 0;
+    this.drawn = 0;
+    this.receivedBytes = 0;
+    this.windowStart = performance.now();
+    this.lastDrawnAt = 0;
+    this.dropped = 0;
+    this.name = `${meta.label} camera`;
+    this.enabled = this.id === "primary";
+    this.online = false;
+    this.renderedOnce = false;
+    this.currentResolution = "";
+    this.simulated = false;
+    this.applyEnabled();
+  }
+
+  applyEnabled() {
+    this.card?.classList.toggle("is-hidden", !this.enabled);
+    const sideRow = byId(this.id === "primary" ? "primaryCameraRow" : "secondaryCameraRow");
+    const resolutionRow = byId(
+      this.id === "primary" ? "primaryCameraResolutionRow" : "secondaryCameraResolutionRow"
+    );
+    sideRow?.classList.toggle("is-hidden", !this.enabled);
+    resolutionRow?.classList.toggle("is-hidden", !this.enabled);
+    syncGridLayout();
+  }
+
+  setEnabled(enabled) {
+    if (this.enabled === enabled) return;
+    this.enabled = enabled;
+    if (!enabled) {
+      this.closeQueue();
+      this.renderedOnce = false;
+      this.lastDrawnAt = 0;
+    }
+    this.applyEnabled();
+  }
+
+  setName(name) {
+    this.name = name || `${this.label} camera`;
+    if (this.nameBadge) {
+      this.nameBadge.textContent = this.simulated ? `${this.name} · simulator` : this.name;
+      this.nameBadge.title = `${this.label} camera`;
+    }
+    const sideName = byId(this.id === "primary" ? "cameraName" : "secondaryCameraName");
+    if (sideName) sideName.textContent = this.name;
+  }
+
+  setSimulated(simulated) {
+    if (this.simulated === simulated) return;
+    this.simulated = simulated;
+    this.setName(this.name);
+  }
+
+  setIdle(visible, title, message) {
+    if (!this.idle) return;
+    this.idle.classList.toggle("hidden", !visible);
+    if (visible && title && this.idleTitle) this.idleTitle.textContent = title;
+    if (visible && message && this.idleText) this.idleText.textContent = message;
+  }
+
+  setStreamState(tone, text) {
+    setBadge(this.badge, tone, text);
+  }
+
+  updateSideBadge(enabled, online, error) {
+    const badge = byId(this.id === "primary" ? "cameraStateBadge" : "secondaryCameraStateBadge");
+    const icon = byId(this.id === "primary" ? "cameraIcon" : "secondaryCameraIcon");
+    if (!enabled) {
+      setBadge(badge, "muted", "Disabled");
+      setStatusIcon(icon, "");
+    } else if (online) {
+      setBadge(badge, "ok", "Online");
+      setStatusIcon(icon, "ok");
+    } else {
+      setBadge(badge, "danger", "Offline");
+      setStatusIcon(icon, "danger");
+    }
+    if (badge) badge.title = error || "";
+  }
+
+  setOnline(online, error) {
+    this.online = Boolean(online);
+    if (!this.enabled) return;
+    if (this.online) {
+      if (!this.renderedOnce) {
+        this.setIdle(true, "Waiting for frames", "The camera is online. The first frame will appear shortly.");
+        this.setStreamState("muted", "Connecting");
+      }
+    } else {
+      const starting = !error || /starting|applying/i.test(error);
+      this.setIdle(
+        true,
+        starting ? "Connecting to the camera" : "Camera unavailable",
+        error || "Waiting for the camera to produce frames."
+      );
+      this.setStreamState(starting ? "muted" : "danger", starting ? "Connecting" : "Offline");
+    }
+  }
+
+  updateResolution(width, height) {
+    if (!width || !height) return;
+    const resolution = `${width} × ${height}`;
+    if (resolution === this.currentResolution) return;
+    this.currentResolution = resolution;
+    if (this.resolutionLabel) this.resolutionLabel.textContent = resolution;
+    const sideResolution = byId(
+      this.id === "primary" ? "cameraResolution" : "secondaryCameraResolution"
+    );
+    if (sideResolution) sideResolution.textContent = resolution;
+  }
+
+  updateFps(value) {
+    const sideFps = byId(this.id === "primary" ? "cameraFps" : "secondaryCameraFps");
+    if (sideFps) sideFps.textContent = `${value ?? 0} fps`;
+  }
+
+  async enqueue(blob, timestamp, size) {
+    if (!this.enabled || !this.canvas) return;
+    if (this.decodeCount >= 2) {
+      this.dropped += 1;
+      return;
+    }
+    this.decodeCount += 1;
+    try {
+      const bitmap = await decodeFrame(blob);
+      if (!this.enabled) {
+        closeFrame(bitmap);
+        return;
+      }
+      const performanceNow = performance.now() / 1000;
+      const serverNow = this.serverNow ? this.serverNow() : performanceNow;
+      let target = performanceNow + Math.max(0, timestamp - serverNow) + SYNC_DELAY;
+      if (target < performanceNow + 0.01) target = performanceNow + 0.01;
+      if (target > performanceNow + 0.75) target = performanceNow + 0.2;
+      this.queue.push({ bitmap, target, size });
+      dropStale(this);
+    } catch (error) {
+      this.dropped += 1;
+    } finally {
+      this.decodeCount -= 1;
+    }
+  }
+
+  draw(now) {
+    if (!this.enabled || !this.canvas) return;
+    let chosen = null;
+    while (this.queue.length && this.queue[0].target <= now + 0.004) {
+      if (chosen) closeFrame(chosen.bitmap);
+      chosen = this.queue.shift();
+    }
+    if (!chosen) return;
+    const bitmap = chosen.bitmap;
+    const width = bitmap.width || bitmap.naturalWidth || this.canvas.width;
+    const height = bitmap.height || bitmap.naturalHeight || this.canvas.height;
+    if (this.canvas.width !== width || this.canvas.height !== height) {
+      this.canvas.width = width;
+      this.canvas.height = height;
+    }
+    this.drawing.drawImage(bitmap, 0, 0, width, height);
+    closeFrame(bitmap);
+    this.drawn += 1;
+    this.receivedBytes += chosen.size;
+    this.lastDrawnAt = performance.now();
+    this.renderedOnce = true;
+    this.updateResolution(width, height);
+    this.setIdle(false);
+    const active = Boolean(activeFeeds.primary && activeFeeds.primary.motionActive);
+    this.setStreamState(active && this.id === "primary" ? "warning" : "ok", active && this.id === "primary" ? "Motion" : "Live");
+  }
+
+  updateStats(latencyMs) {
+    const now = performance.now();
+    const seconds = Math.max(1, (now - this.windowStart) / 1000);
+    if (seconds >= 1) {
+      const fps = this.drawn / seconds;
+      if (this.fpsLabel) this.fpsLabel.textContent = fps.toFixed(1).replace(/\.0$/, "");
+      const bitrate = (this.receivedBytes * 8) / seconds / 1000;
+      if (this.bitrateLabel) {
+        this.bitrateLabel.textContent =
+          bitrate >= 1000 ? `${(bitrate / 1000).toFixed(1)} Mbps` : `${Math.round(bitrate)} kbps`;
+      }
+      this.drawn = 0;
+      this.receivedBytes = 0;
+      this.windowStart = now;
+    }
+    if (this.latencyLabel) {
+      this.latencyLabel.textContent = latencyMs === null ? "—" : `${Math.round(latencyMs)} ms`;
+    }
+    if (this.lastFrameLabel) {
+      if (!this.lastDrawnAt) {
+        this.lastFrameLabel.textContent = "—";
+      } else {
+        const age = (now - this.lastDrawnAt) / 1000;
+        this.lastFrameLabel.textContent = age < 1.5 ? `${age.toFixed(1)}s ago` : `${Math.round(age)}s ago`;
+      }
+    }
+  }
+
+  closeQueue() {
+    while (this.queue.length) closeFrame(this.queue.pop().bitmap);
+  }
+}
+
+function dropStale(feed) {
+  while (feed.queue.length > MAX_FRAME_QUEUE) {
+    const frame = feed.queue.shift();
+    closeFrame(frame.bitmap);
+    feed.dropped += 1;
+  }
+}
+
 export async function init(ctx) {
   const content = byId("pageContent");
   const isAdmin = ctx.user.role === "admin";
@@ -35,10 +345,10 @@ export async function init(ctx) {
     <section class="page-head">
       <div>
         <h2>Live view</h2>
-        <p>Real-time video and synchronized audio from <strong id="pageCameraName">the camera</strong>.</p>
+        <p>Real-time video from both cameras. Audio and recording use <strong id="pageCameraName">the primary camera</strong>.</p>
       </div>
       <div class="head-actions">
-        <button class="btn btn-ghost" type="button" id="pageSnapshotBtn"><i class="bi bi-camera me-2"></i>Snapshot</button>
+        <button class="btn btn-ghost" type="button" id="pageSnapshotBtn"><i class="bi bi-camera me-2"></i>Primary snapshot</button>
         <a class="btn btn-ghost" href="/recordings"><i class="bi bi-camera-replay me-2"></i>Recordings</a>
         <a class="btn btn-primary" href="/events"><i class="bi bi-activity me-2"></i>Motion events</a>
       </div>
@@ -46,54 +356,16 @@ export async function init(ctx) {
 
     <div class="live-layout">
       <div class="live-main">
-        <div class="video-card">
-          <div class="video-stage" id="videoStage">
-            <canvas id="videoCanvas" width="1280" height="720" aria-label="Live camera video"></canvas>
-            <div class="video-idle" id="videoIdle">
-              <div class="idle-icon"><i class="bi bi-camera-video"></i></div>
-              <h3>Connecting to the camera</h3>
-              <p id="videoIdleText">The live stream will appear here as soon as the camera produces frames.</p>
-            </div>
-            <div class="video-top">
-              <span class="badge-soft muted" id="liveBadge"><span class="status-dot status-dot-muted"></span>Connecting</span>
-              <span class="badge-soft muted" id="videoCameraBadge">Camera</span>
-              <span class="badge-soft muted" id="videoRecBadge"><span class="status-dot status-dot-muted"></span>Idle</span>
-              <div class="video-top-spacer"></div>
-              <span class="badge-soft muted" id="videoClock">--:--:--</span>
-            </div>
-            <div class="video-controls">
-              <button class="video-btn" type="button" id="audioBtn" aria-pressed="false" title="Enable live audio">
-                <i class="bi bi-volume-mute"></i><span class="label">Audio off</span>
-              </button>
-              <button class="video-btn" type="button" id="qualityBtn" title="Switch between high and low bandwidth">
-                <i class="bi bi-badge-hd"></i><span class="label" id="qualityLabel">HD</span>
-              </button>
-              <button class="video-btn" type="button" id="snapshotBtn" title="Save a snapshot">
-                <i class="bi bi-camera"></i><span class="label">Snapshot</span>
-              </button>
-              <span class="spacer"></span>
-              <button class="video-btn" type="button" id="fullscreenBtn" title="Toggle full screen">
-                <i class="bi bi-arrows-fullscreen"></i><span class="label">Full screen</span>
-              </button>
-            </div>
-          </div>
-          <div class="live-statusbar">
-            <span><strong id="statFps">0</strong> fps</span>
-            <span class="divider"></span>
-            <span>Latency <strong id="statLatency">—</strong></span>
-            <span class="divider"></span>
-            <span>Bitrate <strong id="statBitrate">—</strong></span>
-            <span class="divider"></span>
-            <span>Viewers <strong id="statViewers">—</strong></span>
-            <span class="ms-auto" id="statResolution">—</span>
-          </div>
+        <div class="camera-grid" id="cameraGrid">
+          ${cameraCard(CAMERA_FEEDS[0], true)}
+          ${cameraCard(CAMERA_FEEDS[1], false)}
         </div>
 
         <div class="panel mt-3">
           <div class="section-head">
             <div>
               <h2>Recent motion</h2>
-              <p>Latest activity captured by the motion detector.</p>
+              <p>Latest activity captured by the primary camera.</p>
             </div>
             <a class="btn btn-ghost btn-sm" href="/events">View all</a>
           </div>
@@ -107,14 +379,24 @@ export async function init(ctx) {
         <div class="panel side-panel">
           <div class="side-panel-title"><span>Camera status</span><span class="badge-soft muted" id="cameraStateBadge">Unknown</span></div>
           <div class="status-list">
-            <div class="status-row">
+            <div class="status-row" id="primaryCameraRow">
               <div class="icon" id="cameraIcon"><i class="bi bi-camera-video"></i></div>
-              <div class="text"><div class="label">Camera</div><div class="value" id="cameraName">—</div></div>
+              <div class="text"><div class="label">Primary camera</div><div class="value" id="cameraName">—</div></div>
             </div>
-            <div class="status-row">
-              <div class="icon" id="resolutionIcon"><i class="bi bi-aspect-ratio"></i></div>
-              <div class="text"><div class="label">Resolution</div><div class="value" id="cameraResolution">—</div></div>
+            <div class="status-row" id="primaryCameraResolutionRow">
+              <div class="icon"><i class="bi bi-aspect-ratio"></i></div>
+              <div class="text"><div class="label">Primary resolution</div><div class="value" id="cameraResolution">—</div></div>
               <span class="badge-soft muted" id="cameraFps">— fps</span>
+            </div>
+            <div class="status-row" id="secondaryCameraRow">
+              <div class="icon" id="secondaryCameraIcon"><i class="bi bi-camera-video-fill"></i></div>
+              <div class="text"><div class="label">Secondary camera</div><div class="value" id="secondaryCameraName">—</div></div>
+              <span class="badge-soft muted" id="secondaryCameraStateBadge">Unknown</span>
+            </div>
+            <div class="status-row" id="secondaryCameraResolutionRow">
+              <div class="icon"><i class="bi bi-aspect-ratio"></i></div>
+              <div class="text"><div class="label">Secondary resolution</div><div class="value" id="secondaryCameraResolution">—</div></div>
+              <span class="badge-soft muted" id="secondaryCameraFps">— fps</span>
             </div>
             <div class="status-row">
               <div class="icon" id="audioIcon"><i class="bi bi-mic"></i></div>
@@ -137,7 +419,7 @@ export async function init(ctx) {
         </div>
 
         <div class="panel side-panel">
-          <div class="side-panel-title"><span>Motion detection</span><span class="badge-soft muted" id="motionBadge">—</span></div>
+          <div class="side-panel-title"><span>Primary motion detection</span><span class="badge-soft muted" id="motionBadge">—</span></div>
           <div class="motion-meter">
             <div class="track"><div class="fill" id="motionFill"></div></div>
             <div class="labels">
@@ -156,7 +438,11 @@ export async function init(ctx) {
             </div>
             <div class="status-row">
               <div class="icon"><i class="bi bi-clock-history"></i></div>
-              <div class="text"><div class="label">Last frame</div><div class="value" id="lastFrameAge">—</div></div>
+              <div class="text"><div class="label">Primary last frame</div><div class="value" id="lastFrame_primary">—</div></div>
+            </div>
+            <div class="status-row">
+              <div class="icon"><i class="bi bi-clock-history"></i></div>
+              <div class="text"><div class="label">Secondary last frame</div><div class="value" id="lastFrame_secondary">—</div></div>
             </div>
           </div>
         </div>
@@ -164,24 +450,28 @@ export async function init(ctx) {
         <div class="panel side-panel">
           <div class="side-panel-title"><span>Quick actions</span></div>
           <div class="quick-grid">
-            <button class="quick-btn" type="button" id="quickSnapshot"><i class="bi bi-camera"></i>Snapshot</button>
-            <button class="quick-btn" type="button" id="quickFullscreen"><i class="bi bi-arrows-fullscreen"></i>Full screen</button>
+            <button class="quick-btn" type="button" id="quickSnapshot"><i class="bi bi-camera"></i>Primary snapshot</button>
+            <button class="quick-btn" type="button" id="quickFullscreen"><i class="bi bi-arrows-fullscreen"></i>Primary full screen</button>
             <a class="quick-btn" href="/recordings"><i class="bi bi-camera-replay"></i>Recordings</a>
             <a class="quick-btn" href="/events"><i class="bi bi-activity"></i>Events</a>
             <a class="quick-btn" href="/settings"><i class="bi bi-sliders"></i>Settings</a>
             <button class="quick-btn" type="button" id="restartCamera" ${isAdmin ? "" : "hidden"}>
-              <i class="bi bi-arrow-repeat"></i>Restart camera
+              <i class="bi bi-arrow-repeat"></i>Restart cameras
             </button>
           </div>
         </div>
       </aside>
     </div>`;
 
-  const canvas = byId("videoCanvas");
-  const drawing = canvas.getContext("2d", { alpha: false });
-  const stage = byId("videoStage");
-  const idle = byId("videoIdle");
-  const idleText = byId("videoIdleText");
+  activeFeeds = {};
+  for (const meta of CAMERA_FEEDS) {
+    const feed = new CameraFeed(meta);
+    feed.serverNow = () => serverOffset + performance.now() / 1000;
+    activeFeeds[feed.id] = feed;
+  }
+  const primaryFeed = activeFeeds.primary;
+  const secondaryFeed = activeFeeds.secondary;
+  syncGridLayout();
 
   let socket = null;
   let stopped = false;
@@ -196,17 +486,7 @@ export async function init(ctx) {
   let pingSentAt = 0;
   let pingTimer = null;
   let latencyMs = null;
-  const renderQueue = [];
-  let decodeCount = 0;
-  let dropped = 0;
-  let drawn = 0;
-  let drawnWindowStart = performance.now();
-  let receivedBytes = 0;
-  let bytesWindowStart = performance.now();
-  let lastDrawnAt = 0;
-  let currentResolution = "";
   let audioAvailable = false;
-  let motionActive = false;
   let recentRefreshAt = 0;
 
   function serverNow() {
@@ -222,133 +502,26 @@ export async function init(ctx) {
     if (text) text.textContent = detail;
   }
 
-  function setIdle(visible, title, message) {
-    if (!idle) return;
-    idle.classList.toggle("hidden", !visible);
-    if (visible && title) {
-      const heading = idle.querySelector("h3");
-      if (heading) heading.textContent = title;
+  function applyCameras(cameras) {
+    if (!Array.isArray(cameras)) return;
+    for (const camera of cameras) {
+      const id = camera.camera_id === "secondary" ? "secondary" : "primary";
+      const feed = activeFeeds[id];
+      if (!feed) continue;
+      const enabled = camera.enabled !== false;
+      feed.setEnabled(enabled);
+      feed.setName(camera.name || `${feed.label} camera`);
+      feed.setSimulated(Boolean(camera.simulated));
+      if (camera.width && camera.height) feed.updateResolution(camera.width, camera.height);
+      if (camera.fps !== undefined) feed.updateFps(camera.fps);
+      feed.setOnline(Boolean(camera.online), camera.error);
+      feed.updateSideBadge(enabled, Boolean(camera.online), camera.error);
     }
-    if (visible && message && idleText) idleText.textContent = message;
-  }
-
-  function updateStreamBadge(state, tone) {
-    setBadge(byId("liveBadge"), tone, state);
-  }
-
-  async function decodeFrame(blob) {
-    if (typeof window.createImageBitmap === "function") {
-      return await window.createImageBitmap(blob);
+    const primary = cameras.find((camera) => camera.camera_id === "primary");
+    if (primary) {
+      byId("pageCameraName").textContent = primary.name || "the primary camera";
     }
-    return await new Promise((resolve, reject) => {
-      const image = new Image();
-      const url = URL.createObjectURL(blob);
-      image.onload = () => {
-        URL.revokeObjectURL(url);
-        resolve(image);
-      };
-      image.onerror = () => {
-        URL.revokeObjectURL(url);
-        reject(new Error("Could not decode the frame"));
-      };
-      image.src = url;
-    });
-  }
-
-  function dropStaleFrames() {
-    while (renderQueue.length > MAX_FRAME_QUEUE) {
-      const frame = renderQueue.shift();
-      closeFrame(frame.bitmap);
-      dropped += 1;
-    }
-  }
-
-  async function queueVideo(blob, timestamp, size) {
-    if (decodeCount >= 2) {
-      dropped += 1;
-      return;
-    }
-    decodeCount += 1;
-    try {
-      const bitmap = await decodeFrame(blob);
-      if (stopped || socket === null) {
-        closeFrame(bitmap);
-        return;
-      }
-      const performanceNow = performance.now() / 1000;
-      let target = performanceNow + Math.max(0, timestamp - serverNow()) + SYNC_DELAY;
-      if (target < performanceNow + 0.01) target = performanceNow + 0.01;
-      if (target > performanceNow + 0.75) target = performanceNow + 0.2;
-      renderQueue.push({ bitmap, target, size });
-      dropStaleFrames();
-    } catch (error) {
-      dropped += 1;
-    } finally {
-      decodeCount -= 1;
-    }
-  }
-
-  function drawQueued() {
-    const now = performance.now() / 1000;
-    let chosen = null;
-    while (renderQueue.length && renderQueue[0].target <= now + 0.004) {
-      if (chosen) closeFrame(chosen.bitmap);
-      chosen = renderQueue.shift();
-    }
-    if (!chosen) return;
-    const bitmap = chosen.bitmap;
-    const width = bitmap.width || bitmap.naturalWidth || canvas.width;
-    const height = bitmap.height || bitmap.naturalHeight || canvas.height;
-    if (canvas.width !== width || canvas.height !== height) {
-      canvas.width = width;
-      canvas.height = height;
-    }
-    drawing.drawImage(bitmap, 0, 0, width, height);
-    closeFrame(bitmap);
-    drawn += 1;
-    receivedBytes += chosen.size;
-    lastDrawnAt = performance.now();
-    const resolution = `${width} × ${height}`;
-    if (resolution !== currentResolution) {
-      currentResolution = resolution;
-      const label = byId("statResolution");
-      if (label) label.textContent = resolution;
-      const cameraLabel = byId("cameraResolution");
-      if (cameraLabel) cameraLabel.textContent = resolution;
-    }
-    setIdle(false);
-    updateStreamBadge("Live", "ok");
-  }
-
-  function renderLoop() {
-    if (stopped) return;
-    if (!document.hidden) drawQueued();
-    requestAnimationFrame(renderLoop);
-  }
-
-  function updateStreamStats() {
-    const now = performance.now();
-    const seconds = Math.max(1, (now - drawnWindowStart) / 1000);
-    if (seconds >= 1) {
-      const fps = drawn / seconds;
-      byId("statFps").textContent = fps.toFixed(1).replace(/\.0$/, "");
-      const bitrate = (receivedBytes * 8) / seconds / 1000;
-      byId("statBitrate").textContent = bitrate >= 1000 ? `${(bitrate / 1000).toFixed(1)} Mbps` : `${Math.round(bitrate)} kbps`;
-      drawn = 0;
-      receivedBytes = 0;
-      drawnWindowStart = now;
-      bytesWindowStart = now;
-    }
-    const latency = byId("statLatency");
-    if (latency) latency.textContent = latencyMs === null ? "—" : `${Math.round(latencyMs)} ms`;
-    const lastFrame = byId("lastFrameAge");
-    if (lastFrame) {
-      if (!lastDrawnAt) lastFrame.textContent = "—";
-      else {
-        const age = (now - lastDrawnAt) / 1000;
-        lastFrame.textContent = age < 1.5 ? `${age.toFixed(1)}s ago` : `${Math.round(age)}s ago`;
-      }
-    }
+    syncGridLayout();
   }
 
   function playAudio(buffer, timestamp) {
@@ -380,10 +553,12 @@ export async function init(ctx) {
     if (!(data instanceof ArrayBuffer) || data.byteLength < 2) return;
     const view = new DataView(data);
     const kind = String.fromCharCode(view.getUint8(0));
-    if (kind === "V" && data.byteLength > 17) {
-      const timestamp = view.getFloat64(1, false);
-      const jpeg = new Blob([data.slice(17)], { type: "image/jpeg" });
-      queueVideo(jpeg, timestamp, data.byteLength - 17);
+    if (kind === "V" && data.byteLength > 18) {
+      const cameraIndex = view.getUint8(1);
+      const timestamp = view.getFloat64(2, false);
+      const jpeg = new Blob([data.slice(18)], { type: "image/jpeg" });
+      const feed = cameraIndex === 1 ? secondaryFeed : primaryFeed;
+      feed.enqueue(jpeg, timestamp, data.byteLength - 18);
       return;
     }
     if (kind === "A" && data.byteLength > 13) {
@@ -397,19 +572,12 @@ export async function init(ctx) {
     if (!payload || typeof payload !== "object") return;
     if (payload.type === "hello") {
       serverOffset = Number(payload.server_mono || 0) - performance.now() / 1000;
-      const camera = payload.camera || {};
-      const name = camera.name || "Camera";
-      byId("pageCameraName").textContent = name;
-      byId("cameraName").textContent = name;
-      byId("videoCameraBadge").textContent = camera.simulated ? `${name} · simulator` : name;
-      if (camera.width && camera.height) {
-        currentResolution = `${camera.width} × ${camera.height}`;
-        const resolution = byId("cameraResolution");
-        const statResolution = byId("statResolution");
-        if (resolution) resolution.textContent = currentResolution;
-        if (statResolution) statResolution.textContent = currentResolution;
-      }
-      if (camera.fps) byId("cameraFps").textContent = `${camera.fps} fps`;
+      const cameras = Array.isArray(payload.cameras) && payload.cameras.length
+        ? payload.cameras
+        : payload.camera
+          ? [payload.camera]
+          : [];
+      applyCameras(cameras);
       audioAvailable = Boolean(payload.audio && payload.audio.enabled);
       updateAudioButton();
       if (audioEnabled && audioAvailable && socket) {
@@ -428,8 +596,7 @@ export async function init(ctx) {
         pingSentAt = 0;
       }
     } else if (payload.type === "stats") {
-      const viewers = byId("statViewers");
-      if (viewers) viewers.textContent = "—";
+      /* Viewer counters are not displayed on this page. */
     } else if (payload.type === "profile") {
       if (payload.profile === "hi" || payload.profile === "lo") {
         profile = payload.profile;
@@ -502,7 +669,7 @@ export async function init(ctx) {
       socket.send(JSON.stringify({ type: "profile", profile }));
     }
     updateQualityButton();
-    ctx.toast(profile === "hi" ? "High quality stream selected." : "Low bandwidth stream selected.", "info");
+    ctx.toast(profile === "hi" ? "High quality streams selected." : "Low bandwidth streams selected.", "info");
   }
 
   function scheduleReconnect() {
@@ -525,7 +692,9 @@ export async function init(ctx) {
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${protocol}//${window.location.host}/ws/live?profile=${encodeURIComponent(profile)}&audio=${audioEnabled ? "true" : "false"}`;
     setConnection("warn", "Connecting", "Opening live stream…");
-    updateStreamBadge("Connecting", "muted");
+    for (const feed of Object.values(activeFeeds)) {
+      if (feed.enabled) feed.setStreamState("muted", "Connecting");
+    }
     const current = new WebSocket(url);
     current.binaryType = "arraybuffer";
     socket = current;
@@ -557,9 +726,13 @@ export async function init(ctx) {
       if (socket !== current) return;
       socket = null;
       clearInterval(pingTimer);
-      closeAllQueued();
-      updateStreamBadge("Offline", "danger");
-      setIdle(true, "Stream disconnected", "Attempting to reconnect to the camera stream…");
+      for (const feed of Object.values(activeFeeds)) {
+        feed.closeQueue();
+        feed.setStreamState("danger", "Offline");
+        if (feed.enabled) {
+          feed.setIdle(true, "Stream disconnected", "Attempting to reconnect to the camera stream…");
+        }
+      }
       if (event.code === 4401) {
         window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname)}`);
         return;
@@ -576,14 +749,10 @@ export async function init(ctx) {
     });
   }
 
-  function closeAllQueued() {
-    while (renderQueue.length) closeFrame(renderQueue.pop().bitmap);
-  }
-
-  async function saveSnapshot(button) {
+  async function saveSnapshot(cameraId, button) {
     if (button) ctx.setBusy(button, true, "Saving…");
     try {
-      const response = await fetch("/api/stream/snapshot.jpg?quality=92", { credentials: "same-origin" });
+      const response = await fetch(`/api/stream/snapshot.jpg?quality=92&camera=${encodeURIComponent(cameraId)}`, { credentials: "same-origin" });
       if (!response.ok) {
         let message = `Snapshot failed (${response.status})`;
         try {
@@ -599,7 +768,7 @@ export async function init(ctx) {
       const objectUrl = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = objectUrl;
-      anchor.download = `laptop-cctv-${stamp}.jpg`;
+      anchor.download = `laptop-cctv-${cameraId}-${stamp}.jpg`;
       document.body.append(anchor);
       anchor.click();
       anchor.remove();
@@ -612,12 +781,13 @@ export async function init(ctx) {
     }
   }
 
-  async function toggleFullscreen() {
+  async function toggleFullscreen(cameraId) {
+    const feed = activeFeeds[cameraId] || primaryFeed;
     try {
       if (document.fullscreenElement) {
         await document.exitFullscreen();
       } else {
-        await stage.requestFullscreen();
+        await feed.stage.requestFullscreen();
       }
     } catch (error) {
       ctx.toast("Full screen is not available in this browser.", "warning");
@@ -626,14 +796,14 @@ export async function init(ctx) {
 
   async function restartCamera(button) {
     const confirmed = await ctx.confirmDialog({
-      title: "Restart the camera?",
-      message: "The capture device will be reopened. Live view and recording pause for a few seconds.",
+      title: "Restart the cameras?",
+      message: "Every enabled capture device will be reopened. Live view and recording pause for a few seconds.",
       confirmText: "Restart",
     });
     if (!confirmed) return;
     if (button) ctx.setBusy(button, true, "Restarting…");
     try {
-      await ctx.api("/api/camera/restart", { method: "POST" });
+      await ctx.api("/api/camera/restart?camera=all", { method: "POST" });
       ctx.toast("Camera restart requested.", "success");
       setTimeout(refreshStatus, 1500);
     } catch (error) {
@@ -695,31 +865,25 @@ export async function init(ctx) {
     byId("motionThreshold").textContent = `${threshold.toFixed(2)}%`;
     byId("motionSensitivity").textContent = `${motion.sensitivity ?? "—"} / 100`;
     setBadge(byId("motionBadge"), active ? "ok" : motion.enabled === false ? "muted" : "info", active ? "Motion" : motion.enabled === false ? "Disabled" : "Clear");
-    setStatusIcon(byId("cameraIcon"), motionActive ? "warn" : "");
-    motionActive = active;
-    if (active) updateStreamBadge("Motion", "warning");
-    else updateStreamBadge("Live", "ok");
+    primaryFeed.motionActive = active;
+    setStatusIcon(byId("cameraIcon"), active ? "warn" : primaryFeed.online ? "ok" : "danger");
+    if (active) primaryFeed.setStreamState("warning", "Motion");
+    else if (primaryFeed.enabled && primaryFeed.renderedOnce) primaryFeed.setStreamState("ok", "Live");
   }
 
   async function refreshStatus() {
     try {
       const status = await ctx.api("/api/status");
-      const camera = status.camera || {};
+      const cameras = Array.isArray(status.cameras)
+        ? status.cameras
+        : status.camera
+          ? [status.camera]
+          : [];
+      applyCameras(cameras);
+      const primary = cameras.find((camera) => camera.camera_id === "primary") || status.camera || {};
       const audio = status.audio || {};
       const recording = status.recording || {};
-      const hub = status.hub || {};
-      byId("pageCameraName").textContent = camera.name || "Camera";
-      byId("cameraName").textContent = `${camera.name || "Camera"}${camera.simulated ? " (simulator)" : ""}`;
-      byId("cameraFps").textContent = `${camera.fps ?? 0} fps`;
-      byId("cameraResolution").textContent = camera.width && camera.height ? `${camera.width} × ${camera.height}` : "—";
-      setBadge(byId("cameraStateBadge"), camera.online ? "ok" : "danger", camera.online ? "Online" : "Offline");
-      setStatusIcon(byId("cameraIcon"), camera.online ? "ok" : "danger");
-      if (!camera.online) {
-        setIdle(true, camera.error ? "Camera unavailable" : "No camera signal", camera.error || "The camera is offline. Check the device and restart the camera from Settings.");
-        updateStreamBadge("Offline", "danger");
-      } else {
-        setIdle(false);
-      }
+
       byId("audioDevice").textContent = audio.enabled ? audio.device || "Default microphone" : "Disabled";
       const audioTone = audio.enabled ? (audio.capturing ? "ok" : "warning") : "muted";
       setBadge(byId("audioBadge"), audioTone, audio.enabled ? (audio.capturing ? "Live" : "Unavailable") : "Off");
@@ -730,27 +894,32 @@ export async function init(ctx) {
         socket?.send(JSON.stringify({ type: "audio", enabled: false }));
       }
       updateAudioButton();
+
+      const recBadge = byId("recBadge_primary");
       if (recording.active) {
         const mode = String(recording.mode || "").toLowerCase();
         byId("recordingState").textContent = mode === "continuous" ? "Continuous" : "Motion segment";
         setBadge(byId("recordingBadge"), "danger", "Recording");
         setStatusIcon(byId("recordingIcon"), "danger");
-        byId("videoRecBadge").className = "badge-soft danger recording-blink";
-        byId("videoRecBadge").innerHTML = `<span class="status-dot status-dot-danger"></span>Rec ${ctx.esc(ctx.formatDuration(recording.duration_s || 0))}`;
+        if (recBadge) {
+          recBadge.className = "badge-soft danger recording-blink";
+          recBadge.innerHTML = `<span class="status-dot status-dot-danger"></span>Rec ${ctx.esc(ctx.formatDuration(recording.duration_s || 0))}`;
+        }
       } else {
         byId("recordingState").textContent = recording.mode === "off" ? "Disabled" : "Standby";
         setBadge(byId("recordingBadge"), "muted", recording.mode === "off" ? "Off" : "Idle");
         setStatusIcon(byId("recordingIcon"), "");
-        byId("videoRecBadge").className = "badge-soft muted";
-        byId("videoRecBadge").innerHTML = `<span class="status-dot status-dot-muted"></span>${recording.mode === "off" ? "Recording off" : "Standby"}`;
+        if (recBadge) {
+          recBadge.className = "badge-soft muted";
+          recBadge.innerHTML = `<span class="status-dot status-dot-muted"></span>${recording.mode === "off" ? "Recording off" : "Standby"}`;
+        }
       }
       byId("recordingEncoder").textContent = recording.encoder || "—";
-      byId("statViewers").textContent = String(hub.viewers ?? 0);
-      updateMotion(camera.motion || {});
-      if (camera.last_frame_age_s === null || camera.last_frame_age_s === undefined) {
-        byId("lastFrameAge").textContent = "—";
+      updateMotion(primary.motion || {});
+      if (primary.last_frame_age_s === null || primary.last_frame_age_s === undefined) {
+        byId("lastFrame_primary").textContent = "—";
       } else {
-        byId("lastFrameAge").textContent = `${Number(camera.last_frame_age_s).toFixed(1)}s`;
+        byId("lastFrame_primary").textContent = `${Number(primary.last_frame_age_s).toFixed(1)}s`;
       }
     } catch (error) {
       setConnection("danger", "Status unavailable", error.message);
@@ -758,24 +927,41 @@ export async function init(ctx) {
   }
 
   function clock() {
-    const label = byId("videoClock");
-    if (label) {
-      label.textContent = new Intl.DateTimeFormat(undefined, {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      }).format(new Date());
+    const text = new Intl.DateTimeFormat(undefined, {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    }).format(new Date());
+    for (const feed of Object.values(activeFeeds)) {
+      if (feed.clockLabel) feed.clockLabel.textContent = text;
     }
+  }
+
+  function renderLoop() {
+    if (stopped) return;
+    if (!document.hidden) {
+      const now = performance.now() / 1000;
+      for (const feed of Object.values(activeFeeds)) feed.draw(now);
+    }
+    requestAnimationFrame(renderLoop);
   }
 
   byId("audioBtn").addEventListener("click", toggleAudio);
   byId("qualityBtn").addEventListener("click", toggleQuality);
-  byId("snapshotBtn").addEventListener("click", (event) => saveSnapshot(event.currentTarget));
-  byId("pageSnapshotBtn").addEventListener("click", (event) => saveSnapshot(event.currentTarget));
-  byId("quickSnapshot").addEventListener("click", (event) => saveSnapshot(event.currentTarget));
-  byId("fullscreenBtn").addEventListener("click", toggleFullscreen);
-  byId("quickFullscreen").addEventListener("click", toggleFullscreen);
+  byId("pageSnapshotBtn").addEventListener("click", (event) => saveSnapshot("primary", event.currentTarget));
+  byId("quickSnapshot").addEventListener("click", (event) => saveSnapshot("primary", event.currentTarget));
+  byId("quickFullscreen").addEventListener("click", () => toggleFullscreen("primary"));
   byId("restartCamera").addEventListener("click", (event) => restartCamera(event.currentTarget));
+  document.querySelectorAll("[data-snapshot]").forEach((button) => {
+    button.addEventListener("click", (event) =>
+      saveSnapshot(event.currentTarget.dataset.snapshot, event.currentTarget)
+    );
+  });
+  document.querySelectorAll("[data-fullscreen]").forEach((button) => {
+    button.addEventListener("click", (event) =>
+      toggleFullscreen(event.currentTarget.dataset.fullscreen)
+    );
+  });
 
   byId("recentEvents").addEventListener("click", async (event) => {
     const imageButton = event.target.closest("[data-image]");
@@ -809,7 +995,7 @@ export async function init(ctx) {
     stopped = true;
     clearTimeout(reconnectTimer);
     clearInterval(pingTimer);
-    closeAllQueued();
+    for (const feed of Object.values(activeFeeds)) feed.closeQueue();
     try {
       socket?.close(1000, "page hidden");
     } catch (error) {
@@ -822,7 +1008,9 @@ export async function init(ctx) {
   updateAudioButton();
   clock();
   setInterval(clock, 1000);
-  setInterval(updateStreamStats, 1000);
+  setInterval(() => {
+    for (const feed of Object.values(activeFeeds)) feed.updateStats(latencyMs);
+  }, 1000);
   setInterval(refreshStatus, 5000);
   setInterval(() => loadRecentEvents(false), 20000);
   requestAnimationFrame(renderLoop);

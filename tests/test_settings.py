@@ -34,6 +34,26 @@ def test_defaults() -> None:
     assert settings.alerts.cooldown_seconds == 300
     assert settings.ddns.provider == "duckdns"
     assert settings.system.public_ip_enabled is True
+    assert settings.secondary_camera.enabled is False
+    assert settings.secondary_camera.name == "Laptop Webcam"
+    assert settings.secondary_camera.source == "1"
+    assert settings.secondary_camera.width == 1280
+    assert settings.secondary_camera.height == 720
+    assert settings.secondary_camera.fps == 10
+
+
+def test_secondary_camera_distinct_source() -> None:
+    enabled = RuntimeSettings(
+        secondary_camera={"enabled": True, "source": "1"},
+    )
+    assert enabled.secondary_camera.enabled is True
+    assert enabled.secondary_camera.source == "1"
+
+    disabled_same_source = RuntimeSettings(secondary_camera={"enabled": False, "source": "0"})
+    assert disabled_same_source.secondary_camera.enabled is False
+
+    with pytest.raises(ValidationError):
+        RuntimeSettings(secondary_camera={"enabled": True, "source": "0"})
 
 
 def test_camera_normalization_and_limits() -> None:

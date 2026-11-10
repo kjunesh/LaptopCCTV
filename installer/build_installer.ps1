@@ -136,7 +136,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
 }
 
-$setup = Join-Path $OutputDir "LaptopCCTV-Setup-1.0.0.exe"
+$setup = Join-Path $OutputDir "LaptopCCTV-Setup-1.1.0.exe"
 if (-not (Test-Path -LiteralPath $setup)) {
     $setup = Get-ChildItem -LiteralPath $OutputDir -Filter "LaptopCCTV-Setup-*.exe" |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName

@@ -49,6 +49,8 @@ router = APIRouter(tags=["streaming"])
 _VIDEO_HEADER = struct.Struct(">dQ")
 _AUDIO_HEADER = struct.Struct(">dI")
 _MJPEG_BOUNDARY = "laptopcctvframe"
+CAMERA_IDS = ("primary", "secondary")
+CAMERA_INDEX = {"primary": 0, "secondary": 1}
 
 
 @dataclass
@@ -56,7 +58,7 @@ class LiveClient:
     id: str
     profile: str
     want_audio: bool
-    video_queue: "asyncio.Queue[StreamFrame]"
+    video_queues: dict[str, "asyncio.Queue[StreamFrame]"]
     audio_queue: "asyncio.Queue[AudioPacket]"
     user: str
     ip: str
@@ -68,7 +70,7 @@ class LiveClient:
     audio_bytes: int = 0
     dropped_video: int = 0
     dropped_audio: int = 0
-    last_frame_id: int = -1
+    last_frame_ids: dict[str, int] = field(default_factory=dict)
     last_activity: float = field(default_factory=time.monotonic)
 
 
@@ -84,6 +86,7 @@ class LiveHub:
         self._video_bytes = 0
         self._last_frame_at = 0.0
         self._last_frame: Optional[StreamFrame] = None
+        self._last_frames: dict[str, StreamFrame] = {}
         self._audio_seq = 0
 
     # ------------------------------------------------------------------ setup
@@ -110,6 +113,7 @@ class LiveHub:
     def publish_video(self, frame: StreamFrame) -> None:
         with self._lock:
             self._last_frame = frame
+            self._last_frames[frame.camera_id] = frame
             self._last_frame_at = time.monotonic()
             self._frames_published += 1
             self._video_bytes += len(frame.jpeg)
@@ -126,16 +130,19 @@ class LiveHub:
         with self._lock:
             clients = [client for client in self._clients.values() if client.profile == frame.profile]
         for client in clients:
-            if frame.frame_id == client.last_frame_id:
+            if frame.frame_id == client.last_frame_ids.get(frame.camera_id):
+                continue
+            queue = client.video_queues.get(frame.camera_id)
+            if queue is None:
                 continue
             try:
                 while True:
                     try:
-                        client.video_queue.get_nowait()
+                        queue.get_nowait()
                         client.dropped_video += 1
                     except asyncio.QueueEmpty:
                         break
-                client.video_queue.put_nowait(frame)
+                queue.put_nowait(frame)
             except (asyncio.QueueFull, RuntimeError):
                 client.dropped_video += 1
 
@@ -160,7 +167,7 @@ class LiveHub:
             id=uuid.uuid4().hex[:12],
             profile=profile if profile in {"hi", "lo"} else "hi",
             want_audio=want_audio,
-            video_queue=asyncio.Queue(maxsize=1),
+            video_queues={camera_id: asyncio.Queue(maxsize=1) for camera_id in CAMERA_IDS},
             audio_queue=asyncio.Queue(maxsize=64),
             user=user.username,
             ip=ip,
@@ -207,6 +214,7 @@ class LiveHub:
                 "video_megabytes": round(self._video_bytes / 1024 / 1024, 2),
                 "last_frame_age_s": round(now - self._last_frame_at, 2) if self._last_frame_at else None,
                 "last_frame": {
+                    "camera_id": last.camera_id,
                     "profile": last.profile,
                     "width": last.width,
                     "height": last.height,
@@ -214,6 +222,15 @@ class LiveHub:
                 }
                 if last
                 else None,
+                "last_frames": {
+                    camera_id: {
+                        "profile": frame.profile,
+                        "width": frame.width,
+                        "height": frame.height,
+                        "frame_id": frame.frame_id,
+                    }
+                    for camera_id, frame in self._last_frames.items()
+                },
                 "clients": [
                     {
                         "user": c.user,
@@ -234,6 +251,17 @@ class LiveHub:
 # --------------------------------------------------------------------- helpers
 def _services(websocket_or_request) -> AppServices:  # type: ignore[no-untyped-def]
     return websocket_or_request.app.state.services
+
+
+def _camera_manager(services: AppServices, camera: str):  # type: ignore[no-untyped-def]
+    role = (camera or "primary").strip().lower()
+    if role == "primary":
+        return services.camera
+    if role == "secondary":
+        if services.camera_secondary is None or not services.settings.get().secondary_camera.enabled:
+            raise HTTPException(status_code=503, detail="Secondary camera is disabled")
+        return services.camera_secondary
+    raise HTTPException(status_code=400, detail="camera must be 'primary' or 'secondary'")
 
 
 def _client_ip(services: AppServices, headers, remote: Optional[str]) -> str:  # type: ignore[no-untyped-def]
@@ -257,15 +285,21 @@ async def _send_json(client: LiveClient, websocket: WebSocket, payload: dict[str
         await asyncio.wait_for(websocket.send_text(json.dumps(payload, separators=(",", ":"))), timeout=10)
 
 
-async def _video_sender(client: LiveClient, websocket: WebSocket) -> None:
+async def _video_sender(client: LiveClient, websocket: WebSocket, camera_id: str) -> None:
+    queue = client.video_queues[camera_id]
     while True:
-        frame = await client.video_queue.get()
-        payload = b"V" + _VIDEO_HEADER.pack(frame.timestamp, frame.frame_id) + frame.jpeg
+        frame = await queue.get()
+        payload = (
+            b"V"
+            + bytes((CAMERA_INDEX.get(frame.camera_id, frame.camera_index) & 0xFF,))
+            + _VIDEO_HEADER.pack(frame.timestamp, frame.frame_id)
+            + frame.jpeg
+        )
         async with client.send_lock:
             await asyncio.wait_for(websocket.send_bytes(payload), timeout=10)
         client.frames_sent += 1
         client.video_bytes += len(payload)
-        client.last_frame_id = frame.frame_id
+        client.last_frame_ids[camera_id] = frame.frame_id
         client.last_activity = time.monotonic()
 
 
@@ -324,7 +358,24 @@ async def live_websocket(websocket: WebSocket, profile: str = "hi", audio: bool 
     client = hub.register(user, ip, profile, bool(audio))
     await websocket.accept()
 
-    camera_status = services.camera.status()
+    camera_statuses = services.camera_statuses()
+    cameras = [
+        {
+            "camera_id": status.get("camera_id", "primary"),
+            "camera_index": status.get("camera_index", 0),
+            "enabled": status.get("enabled", True),
+            "online": status.get("online", False),
+            "name": status.get("name", "Camera"),
+            "width": status.get("width", 0),
+            "height": status.get("height", 0),
+            "fps": status.get("fps", 0),
+            "simulated": status.get("simulated", False),
+            "motion": status.get("motion", {}),
+            "error": status.get("error", ""),
+        }
+        for status in camera_statuses
+    ]
+    primary = next((item for item in cameras if item["camera_id"] == "primary"), cameras[0])
     await _send_json(
         client,
         websocket,
@@ -334,29 +385,30 @@ async def live_websocket(websocket: WebSocket, profile: str = "hi", audio: bool 
             "profile": client.profile,
             "server_mono": time.monotonic(),
             "server_time": time.time(),
-            "camera": {
-                "online": camera_status["online"],
-                "name": camera_status["name"],
-                "width": camera_status["width"],
-                "height": camera_status["height"],
-                "fps": camera_status["fps"],
-                "simulated": camera_status["simulated"],
-                "motion": camera_status["motion"],
-            },
+            "camera": primary,
+            "cameras": cameras,
             "audio": {
                 "enabled": services.audio.live_enabled(),
                 "sample_rate": 16000,
                 "channels": 1,
             },
-            "protocol": {"video": "V:>dQ", "audio": "A:>dI", "sample_rate": 16000},
+            "protocol": {"video": "V:B>dQ", "audio": "A:>dI", "sample_rate": 16000},
         },
     )
 
     senders = [
-        asyncio.create_task(_video_sender(client, websocket), name=f"live-video-{client.id}"),
-        asyncio.create_task(_audio_sender(client, websocket), name=f"live-audio-{client.id}"),
-        asyncio.create_task(_heartbeat(client, websocket), name=f"live-heartbeat-{client.id}"),
+        asyncio.create_task(
+            _video_sender(client, websocket, camera_id),
+            name=f"live-video-{camera_id}-{client.id}",
+        )
+        for camera_id in CAMERA_IDS
     ]
+    senders.extend(
+        [
+            asyncio.create_task(_audio_sender(client, websocket), name=f"live-audio-{client.id}"),
+            asyncio.create_task(_heartbeat(client, websocket), name=f"live-heartbeat-{client.id}"),
+        ]
+    )
     try:
         while True:
             raw = await websocket.receive_text()
@@ -408,12 +460,14 @@ def _validate_profile(profile: str) -> str:
 async def mjpeg_stream(
     request: Request,
     profile: str = "lo",
+    camera: str = "primary",
     _user: AuthContext = Depends(get_current_user),
 ) -> StreamingResponse:
     """Multipart MJPEG stream for external players and low-power browsers."""
 
     services: AppServices = request.app.state.services
     profile = _validate_profile(profile)
+    manager = _camera_manager(services, camera)
 
     async def generator():
         last_id = -1
@@ -422,7 +476,7 @@ async def mjpeg_stream(
             if await request.is_disconnected():
                 break
             frame = await anyio.to_thread.run_sync(
-                lambda: services.camera.wait_jpeg(profile, last_id, 5.0)
+                lambda: manager.wait_jpeg(profile, last_id, 5.0)
             )
             if frame is None:
                 if not idle_logged:
@@ -460,10 +514,12 @@ def live_snapshot(
     request: Request,
     quality: int = 90,
     width: int = 0,
+    camera: str = "primary",
     _user: AuthContext = Depends(get_current_user),
 ) -> Response:
     services: AppServices = request.app.state.services
-    jpeg = services.camera.snapshot_jpeg(
+    manager = _camera_manager(services, camera)
+    jpeg = manager.snapshot_jpeg(
         quality=max(40, min(95, quality)),
         max_width=width if width and width >= 160 else None,
     )
@@ -484,8 +540,13 @@ def stream_status(
     request: Request, _user: AuthContext = Depends(get_current_user)
 ) -> dict[str, Any]:
     services: AppServices = request.app.state.services
+    statuses = services.camera_statuses()
     return {
         "camera": services.camera.status(),
+        "cameras": statuses,
+        "secondary_camera": next(
+            (status for status in statuses if status.get("camera_id") == "secondary"), None
+        ),
         "audio": services.audio.status(),
         "hub": services.hub.status(),
     }

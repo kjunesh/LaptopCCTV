@@ -7,6 +7,7 @@ Usage:
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -16,8 +17,8 @@ import httpx
 ROOT = Path(__file__).resolve().parents[1]
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8099").rstrip("/")
 TOKEN_FILE = ROOT / "config" / "setup_token.txt"
-USERNAME = "smokeadmin"
-PASSWORD = "SmokeTest12345"
+USERNAME = os.environ.get("LAPTOP_CCTV_SMOKE_USER", "smokeadmin")
+PASSWORD = os.environ.get("LAPTOP_CCTV_SMOKE_PASS", "SmokeTest12345")
 
 
 def fail(message: str) -> None:
@@ -73,6 +74,15 @@ with httpx.Client(base_url=BASE, follow_redirects=False, timeout=30.0) as client
 
     status = check(client.get("/api/status"), "/api/status").json()
     print("     camera:", status["camera"]["online"], status["camera"]["name"], status["camera"]["source"])
+    for camera in status.get("cameras", []):
+        print(
+            "     feed:",
+            camera["camera_id"],
+            "enabled" if camera.get("enabled") else "disabled",
+            "online" if camera.get("online") else "offline",
+            camera.get("name"),
+            camera.get("source"),
+        )
     print("     recording:", status["recording"])
     print("     disk free:", status["disk"]["free_human"])
 
@@ -98,6 +108,19 @@ with httpx.Client(base_url=BASE, follow_redirects=False, timeout=30.0) as client
     if snapshot.status_code != 200 or not snapshot.content.startswith(b"\xff\xd8"):
         fail(f"snapshot failed ({snapshot.status_code}, {len(snapshot.content)} bytes)")
     print(f"OK   /api/stream/snapshot.jpg -> {len(snapshot.content)} bytes JPEG")
+
+    secondary = next(
+        (camera for camera in status.get("cameras", []) if camera.get("camera_id") == "secondary"),
+        None,
+    )
+    if secondary and secondary.get("enabled"):
+        secondary_snapshot = client.get("/api/stream/snapshot.jpg", params={"camera": "secondary"})
+        if secondary_snapshot.status_code != 200 or not secondary_snapshot.content.startswith(b"\xff\xd8"):
+            fail(
+                "secondary snapshot failed "
+                f"({secondary_snapshot.status_code}, {len(secondary_snapshot.content)} bytes)"
+            )
+        print(f"OK   secondary snapshot -> {len(secondary_snapshot.content)} bytes JPEG")
 
     users_payload = check(client.get("/api/users"), "/api/users").json()
     print("     users:", [(u["username"], u["role"]) for u in users_payload["items"]])

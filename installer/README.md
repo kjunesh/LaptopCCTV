@@ -46,7 +46,7 @@ To allow signed local scripts permanently without administrator rights:
 Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
 ```
 
-The output is `dist\LaptopCCTV-Setup-1.0.0.exe`.
+The output is `dist\LaptopCCTV-Setup-1.1.0.exe`.
 
 `-Bundle` downloads the official Python 3.12 installer and Windows wheels into
 `installer\build`. Those files are **not** committed to source control and can
@@ -60,7 +60,7 @@ internet access for `pip install`.
 ## Silent install
 
 ```bat
-LaptopCCTV-Setup-1.0.0.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="desktopicon,firewall"
+LaptopCCTV-Setup-1.1.0.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="desktopicon,firewall"
 ```
 
 The post-install step still registers and starts the service. It does not open

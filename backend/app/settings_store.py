@@ -37,7 +37,7 @@ _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 class CameraSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    name: str = "Front Door"
+    name: str = "RudraCam"
     source: str = "0"
     backend: Literal["auto", "dshow", "msmf", "any"] = "auto"
     width: int = Field(1280, ge=320, le=3840)
@@ -81,6 +81,24 @@ class CameraSettings(BaseModel):
         self.low_stream_fps = min(self.low_stream_fps, self.stream_fps)
         self.low_stream_width = min(self.low_stream_width, self.width)
         return self
+
+
+class SecondaryCameraSettings(CameraSettings):
+    """Optional second camera used for live view only.
+
+    Recording, motion events, alerts and audio stay attached to the primary
+    camera so existing behaviour is unchanged.
+    """
+
+    enabled: bool = False
+    name: str = "Laptop Webcam"
+    source: str = "1"
+    fps: int = 10
+    stream_fps: int = 8
+    jpeg_quality: int = 65
+    low_stream_width: int = 640
+    low_stream_fps: int = 4
+    low_stream_quality: int = 50
 
 
 class AudioSettings(BaseModel):
@@ -249,6 +267,7 @@ class RuntimeSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     camera: CameraSettings = Field(default_factory=CameraSettings)
+    secondary_camera: SecondaryCameraSettings = Field(default_factory=SecondaryCameraSettings)
     audio: AudioSettings = Field(default_factory=AudioSettings)
     recording: RecordingSettings = Field(default_factory=RecordingSettings)
     motion: MotionSettings = Field(default_factory=MotionSettings)
@@ -256,6 +275,15 @@ class RuntimeSettings(BaseModel):
     alerts: AlertSettings = Field(default_factory=AlertSettings)
     ddns: DdnsSettings = Field(default_factory=DdnsSettings)
     system: SystemSettings = Field(default_factory=SystemSettings)
+
+    @model_validator(mode="after")
+    def _distinct_cameras(self) -> "RuntimeSettings":
+        if (
+            self.secondary_camera.enabled
+            and self.secondary_camera.source.strip() == self.camera.source.strip()
+        ):
+            raise ValueError("Primary and secondary cameras must use different sources")
+        return self
 
 
 def default_settings() -> RuntimeSettings:

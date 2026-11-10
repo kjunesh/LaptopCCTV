@@ -266,7 +266,8 @@ credentials or private recordings.
 ## Known limitations
 
 - Session 0 camera/microphone access is driver-dependent.
-- One camera pipeline at a time; ONVIF is not implemented.
+- The optional secondary camera is live-view only; it is not recorded and does
+  not create motion events or alerts. ONVIF is not implemented.
 - No automatic Let's Encrypt issuance.
 - No built-in 2FA.
 - Alert/DDNS secrets are masked but not encrypted at rest.
