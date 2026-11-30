@@ -90,6 +90,9 @@ function cameraCard(meta, isPrimary) {
           <i class="bi bi-camera"></i><span class="label">Snapshot</span>
         </button>
         <span class="spacer"></span>
+        <button class="video-btn" type="button" data-zoom="${meta.id}" title="Cycle digital zoom">
+          <i class="bi bi-zoom-in"></i><span class="label" id="zoomLabel_${meta.id}">1x</span>
+        </button>
         <button class="video-btn" type="button" data-fullscreen="${meta.id}" title="Toggle full screen">
           <i class="bi bi-arrows-fullscreen"></i><span class="label">Full screen</span>
         </button>
@@ -141,6 +144,7 @@ class CameraFeed {
     this.online = false;
     this.renderedOnce = false;
     this.currentResolution = "";
+    this.zoom = 1;
     this.simulated = false;
     this.applyEnabled();
   }
@@ -155,6 +159,17 @@ class CameraFeed {
     resolutionRow?.classList.toggle("is-hidden", !this.enabled);
     syncGridLayout();
   }
+  setZoom(level) {
+    this.zoom = Math.max(1, Math.min(4, Number(level) || 1));
+    if (this.canvas) {
+      this.canvas.style.transform = `scale(${this.zoom})`;
+      this.canvas.style.transformOrigin = "center center";
+    }
+    if (this.stage) this.stage.style.overflow = "hidden";
+    const label = byId(`zoomLabel_${this.id}`);
+    if (label) label.textContent = `${this.zoom.toFixed(1).replace(/\\.0$/, "")}x`;
+  }
+
 
   setEnabled(enabled) {
     if (this.enabled === enabled) return;
@@ -1059,6 +1074,15 @@ export async function init(ctx) {
     button.addEventListener("click", (event) =>
       saveSnapshot(event.currentTarget.dataset.snapshot, event.currentTarget)
     );
+  });
+  document.querySelectorAll("[data-zoom]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const feed = activeFeeds[button.dataset.zoom];
+      if (!feed) return;
+      const levels = [1, 1.5, 2, 3, 4];
+      const next = levels.find((level) => level > feed.zoom + 0.05) || levels[0];
+      feed.setZoom(next);
+    });
   });
   document.querySelectorAll("[data-fullscreen]").forEach((button) => {
     button.addEventListener("click", (event) =>
