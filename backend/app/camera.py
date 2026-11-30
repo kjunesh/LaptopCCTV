@@ -47,6 +47,8 @@ class CameraManager:
         self._settings = settings
         self._camera_id = camera_id
         self._camera_index = camera_index
+        self._active_source = settings.source
+        self._fallback_active = False
         self._motion = MotionDetector(motion_settings)
         self._stop = threading.Event()
         self._restart = threading.Event()
@@ -175,6 +177,9 @@ class CameraManager:
                 "simulated": self._simulated,
                 "name": self._settings.name,
                 "source": self._settings.source,
+                "source_active": self._active_source,
+                "fallback_active": self._fallback_active,
+                "auto_fallback": self._settings.auto_fallback,
                 "backend": self._settings.backend,
                 "width": self._actual_width or self._settings.width,
                 "height": self._actual_height or self._settings.height,
@@ -262,6 +267,9 @@ class CameraManager:
         now: float,
         capture_started: float,
     ) -> None:
+        brightness = int(getattr(settings, "brightness", 100) or 100)
+        if brightness != 100:
+            frame = cv2.convertScaleAbs(frame, alpha=brightness / 100.0, beta=0)
         height, width = frame.shape[:2]
         if width % 2 or height % 2:
             frame = frame[: height - (height % 2), : width - (width % 2)]
@@ -380,6 +388,8 @@ class CameraManager:
         if source == "simulator":
             self._simulated = True
             self._capture = None
+            self._active_source = "simulator"
+            self._fallback_active = False
             self._actual_width = settings.width
             self._actual_height = settings.height
             self._error = ""
@@ -388,7 +398,66 @@ class CameraManager:
             return True
 
         self._simulated = False
+        self._fallback_active = False
+        self._active_source = str(source)
+        try:
+            cap, backend, test = self._open_device(source, settings)
+        except Exception as exc:
+            self._set_error(f"Camera {settings.source!r} unavailable: {exc}")
+            cap = None
+        else:
+            self._install_capture(cap, test, settings, backend, str(source), fallback=False)
+            return True
+
+        # The configured index can change when a laptop is replaced or a USB
+        # camera is moved to a different port.  Try the other detected cameras
+        # once before reporting the camera offline.
+        if isinstance(source, int) and settings.auto_fallback:
+            from .camera_devices import available_camera_indices
+
+            candidates = [
+                index
+                for index in available_camera_indices(settings.backend)
+                if index != source
+            ]
+            for index in candidates:
+                try:
+                    cap, backend, test = self._open_device(index, settings, backend_only=True)
+                except Exception:
+                    continue
+                self._install_capture(cap, test, settings, backend, str(index), fallback=True)
+                LOG.warning(
+                    "Configured camera source %r was unavailable; using camera %s instead",
+                    settings.source,
+                    index,
+                )
+                return True
+
+        hint = (
+            "Check that the camera is connected, not used by another app, and that "
+            "Windows Settings > Privacy > Camera allows desktop apps to use it. "
+            "Use Detect cameras in Settings to see the current device numbers."
+        )
+        self._set_error(f"Could not open camera source {settings.source!r}. {hint}")
+        return False
+
+    def _open_device(
+        self,
+        source: str | int,
+        settings: CameraSettings,
+        *,
+        backend_only: bool = False,
+    ) -> tuple[cv2.VideoCapture, Optional[int], np.ndarray]:
+        """Open one source and read a test frame.
+
+        ``backend_only`` limits fallback attempts to the preferred backend so a
+        missing USB device cannot stall startup on every possible backend.
+        """
+
+        last_exc: Optional[Exception] = None
         candidates = self._backend_candidates(settings, isinstance(source, int))
+        if backend_only:
+            candidates = candidates[:1]
         for backend in candidates:
             cap = None
             try:
@@ -416,43 +485,51 @@ class CameraManager:
                 for _ in range(3):
                     ok, test = cap.read()
                     if ok and test is not None:
-                        break
+                        return cap, backend, test
                     time.sleep(0.1)
-                else:
-                    raise RuntimeError("no frames received")
-                actual_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or test.shape[1])
-                actual_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or test.shape[0])
-                with self._lock:
-                    self._capture = cap
-                    self._actual_width = actual_width
-                    self._actual_height = actual_height
-                    self._error = ""
-                    self._last_error_logged = ""
-                self._motion.reset()
-                LOG.info(
-                    "Camera opened: %s (%sx%s requested %sx%s, camera %s, backend %s)",
-                    settings.source,
-                    actual_width,
-                    actual_height,
-                    settings.width,
-                    settings.height,
-                    self._camera_id,
-                    self._backend_name(backend),
-                )
-                return True
+                raise RuntimeError("no frames received")
             except Exception as exc:
-                self._set_error(f"Camera {settings.source!r} unavailable: {exc}")
+                last_exc = exc
                 if cap is not None:
                     try:
                         cap.release()
                     except Exception:
                         pass
-        hint = (
-            "Check that the camera is connected, not used by another app, and that "
-            "Windows Settings > Privacy > Camera allows desktop apps to use it."
+        raise RuntimeError(str(last_exc) if last_exc else "unavailable")
+
+    def _install_capture(
+        self,
+        cap: cv2.VideoCapture,
+        test: np.ndarray,
+        settings: CameraSettings,
+        backend: Optional[int],
+        active_source: str,
+        *,
+        fallback: bool,
+    ) -> None:
+        actual_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or test.shape[1])
+        actual_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or test.shape[0])
+        with self._lock:
+            self._capture = cap
+            self._active_source = active_source
+            self._fallback_active = fallback
+            self._actual_width = actual_width
+            self._actual_height = actual_height
+            self._error = ""
+            self._last_error_logged = ""
+        self._motion.reset()
+        LOG.info(
+            "Camera opened: %s (%sx%s requested %sx%s, camera %s, backend %s%s)",
+            active_source,
+            actual_width,
+            actual_height,
+            settings.width,
+            settings.height,
+            self._camera_id,
+            self._backend_name(backend),
+            ", automatic fallback" if fallback else "",
         )
-        self._set_error(f"Could not open camera source {settings.source!r}. {hint}")
-        return False
+
 
     def _set_error(self, message: str) -> None:
         self._error = message

@@ -12,6 +12,7 @@ from typing import AsyncIterator, Optional
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.templating import Jinja2Templates
 
@@ -36,6 +37,7 @@ from .settings_store import SettingsStore
 from .state import AppServices
 from .streaming import LiveHub, router as streaming_router
 from .system import SystemMonitor
+from .updates import UpdateService
 from .utils import format_duration, iso_utc, setup_logging, utcnow
 
 LOG = logging.getLogger("laptopcctv.main")
@@ -136,6 +138,7 @@ def create_app(
         hub = LiveHub()
         hub.bind(loop)
         ddns = DdnsService(settings, system_monitor)
+        updates = UpdateService(settings)
 
         services = AppServices(
             startup=startup,
@@ -152,6 +155,7 @@ def create_app(
             alerts=alerts,
             ddns=ddns,
             system=system_monitor,
+            updates=updates,
             frontend_dir=frontend,
         )
         app.state.services = services
@@ -216,7 +220,7 @@ def create_app(
 
         scheme = "https" if startup.tls.enabled else "http"
         LOG.info(
-            "Laptop CCTV listening on %s://%s:%s (data: %s, TLS: %s)",
+            "Lycandrone listening on %s://%s:%s (data: %s, TLS: %s)",
             scheme,
             startup.host,
             startup.port,
@@ -234,7 +238,7 @@ def create_app(
         try:
             yield
         finally:
-            LOG.info("Shutting down Laptop CCTV Server")
+            LOG.info("Shutting down Lycandrone Server")
             housekeeping_task.cancel()
             with suppress(asyncio.CancelledError):
                 await housekeeping_task
@@ -253,7 +257,7 @@ def create_app(
             alerts.wait(5)
             with suppress(Exception):
                 await asyncio.to_thread(db.dispose)
-            LOG.info("Laptop CCTV Server stopped after %s", format_duration(services.uptime_seconds))
+            LOG.info("Lycandrone Server stopped after %s", format_duration(services.uptime_seconds))
 
     app.router.lifespan_context = lifespan
 
@@ -289,8 +293,8 @@ def create_app(
             response.headers.setdefault("Cache-Control", "no-store")
         return response
 
-    @app.exception_handler(HTTPException)
-    async def http_error_handler(request: Request, exc: HTTPException):
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error_handler(request: Request, exc: StarletteHTTPException):
         return _http_error_response(request, exc)
 
     if startup.allowed_hosts and "*" not in startup.allowed_hosts:

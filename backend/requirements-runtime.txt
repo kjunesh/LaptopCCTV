@@ -1,4 +1,4 @@
-# Laptop CCTV Server - production runtime dependencies (Python 3.12 / Windows 10-11)
+# Lycandrone Server - production runtime dependencies (Python 3.12 / Windows 10-11)
 # The installer uses this file; backend/requirements.txt adds pytest for development.
 
 fastapi>=0.115,<1
@@ -17,3 +17,4 @@ httpx>=0.27,<1
 qrcode>=7.4,<9
 cryptography>=42
 pywin32>=306; sys_platform == "win32"
+cv2-enumerate-cameras>=1.4,<2; sys_platform == "win32"

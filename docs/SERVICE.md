@@ -10,7 +10,7 @@ any user signs in, and runs without a console window.
 - Python 3.12 with `pywin32` installed in the project virtual environment.
 - Administrator rights to register, start, stop and remove the service.
 - The application files and virtual environment in a stable location. The
-  installer uses `C:\Program Files\LaptopCCTV`.
+  installer uses `C:\Program Files\Lycandrone`.
 
 ## Install and control
 
@@ -35,7 +35,7 @@ Equivalent direct commands:
 .venv\Scripts\python.exe service\laptopcctv_service.py remove
 ```
 
-The service name is `LaptopCCTV`; the display name is `Laptop CCTV Server`.
+The service name is `LaptopCCTV`; the display name is `Lycandrone Server`.
 `sc.exe query LaptopCCTV` shows the current state. The installer also sets
 recovery actions: restart after 5 s, then 15 s, then 60 s, resetting the failure
 counter after one day.
@@ -147,8 +147,8 @@ skipped and only the Event Log receives service-host messages.
 Common entries:
 
 ```text
-Laptop CCTV Server starting
-Starting Laptop CCTV Server 1.1.0 from C:\Program Files\LaptopCCTV\config\config.json
+Lycandrone Server starting
+Starting Lycandrone Server 1.2.0 from C:\Program Files\Lycandrone\config\config.json
 Listening on http://0.0.0.0:8080 (TLS off)
 Stop requested; shutting down the CCTV server
 ```
@@ -209,8 +209,8 @@ not perform destructive schema migrations.
 
 ## Uninstall
 
-Use **Settings → Apps → Laptop CCTV Server → Uninstall**, or run
-`C:\Program Files\LaptopCCTV\unins000.exe`.
+Use **Settings → Apps → Lycandrone Server → Uninstall**, or run
+`C:\Program Files\Lycandrone\unins000.exe`.
 
 The uninstaller:
 
@@ -225,7 +225,7 @@ To remove data too, use the helper as an administrator:
 
 ```powershell
 .\installer\scripts\uninstall.ps1 `
-  -InstallDir "C:\Program Files\LaptopCCTV" `
+  -InstallDir "C:\Program Files\Lycandrone" `
   -DataDir "C:\ProgramData\LaptopCCTV" `
   -RemoveData
 ```

@@ -13,6 +13,7 @@ import logging
 import re
 import threading
 from typing import Any, Callable, Literal, Optional
+from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from sqlalchemy import select
@@ -40,6 +41,7 @@ class CameraSettings(BaseModel):
     name: str = "RudraCam"
     source: str = "0"
     backend: Literal["auto", "dshow", "msmf", "any"] = "auto"
+    auto_fallback: bool = True
     width: int = Field(1280, ge=320, le=3840)
     height: int = Field(720, ge=240, le=2160)
     fps: int = Field(15, ge=1, le=60)
@@ -50,6 +52,7 @@ class CameraSettings(BaseModel):
     low_stream_fps: int = Field(5, ge=1, le=15)
     low_stream_quality: int = Field(55, ge=30, le=90)
     snapshot_quality: int = Field(90, ge=50, le=95)
+    brightness: int = Field(100, ge=50, le=200)
 
     @field_validator("name")
     @classmethod
@@ -261,6 +264,21 @@ class SystemSettings(BaseModel):
 
     public_ip_enabled: bool = True
     public_ip_interval_minutes: int = Field(10, ge=5, le=1440)
+    update_check_enabled: bool = True
+    update_manifest_url: str = ""
+
+    @field_validator("update_manifest_url")
+    @classmethod
+    def _manifest_url(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            return ""
+        if len(value) > 500:
+            raise ValueError("Update manifest URL is too long")
+        parsed = urlparse(value)
+        if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("Update manifest URL must start with http:// or https://")
+        return value
 
 
 class RuntimeSettings(BaseModel):

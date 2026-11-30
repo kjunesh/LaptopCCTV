@@ -1,4 +1,4 @@
-"""End-to-end smoke test against a running Laptop CCTV instance.
+"""End-to-end smoke test against a running Lycandrone instance.
 
 Usage:
     python scripts/smoke_test.py [base_url]

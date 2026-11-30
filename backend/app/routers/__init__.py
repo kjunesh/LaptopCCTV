@@ -1,1 +1,1 @@
-"""HTTP routers for Laptop CCTV Server."""
+"""HTTP routers for Lycandrone Server."""

@@ -48,7 +48,7 @@ Anonymous response:
 {
   "authenticated": false,
   "setup_required": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "public_url": ""
 }
 ```
@@ -133,6 +133,7 @@ curl -b "$COOKIE" -H "X-CSRF-Token: $CSRF" "$BASE/api/status"
 | GET | `/api/settings` | admin | Full settings, secret mask/status, startup info, live status and UI options |
 | PUT | `/api/settings` | admin | Partial validated update; supports `clear_secrets` |
 | POST | `/api/camera/restart?camera=primary\|secondary\|all` | admin | Reopen one or both capture devices |
+| GET | `/api/camera/devices?backend=auto` | admin | Enumerate connected cameras and DirectShow source indices |
 | POST | `/api/settings/test-alert` | admin | `{"channel":"telegram"}` or `{"channel":"email"}` |
 | POST | `/api/ddns/update` | admin | Force a DDNS update |
 
@@ -265,12 +266,13 @@ directory.
 | GET | `/api/system/info?refresh=1` | admin | Full snapshot plus health checks |
 | GET | `/api/system/qr.svg?target=lan\|local\|public` | admin | QR code SVG |
 | GET | `/api/system/network?refresh=1` | admin | LAN/public URLs and DDNS status |
+| GET | `/api/system/updates?refresh=1` | admin | Internet reachability and release-manifest check |
 | POST | `/api/system/cleanup` | admin | Run retention now |
 
 `/healthz` (unauthenticated) returns only:
 
 ```json
-{"status": "ok", "version": "1.1.0", "uptime_s": 123, "camera_online": true}
+{"status": "ok", "version": "1.2.0", "uptime_s": 123, "camera_online": true}
 ```
 
 Use `/api/status` for the dashboard and monitoring. It includes `camera` (the
@@ -468,10 +470,12 @@ reconnects when it becomes visible.
 ## Versioning and compatibility
 
 The API is version 1 and has been stable since the 1.0.0 release; 1.1.0 added
-the dual-camera fields and the camera byte in video frames. Breaking changes
-will increment the application version. The WebSocket binary layout is fixed by
-`V:B>dQ` / `>dI`; check the `hello.protocol` fields rather than assuming a
-future layout.
+the dual-camera fields and the camera byte in video frames. 1.2.0 added camera
+discovery (`/api/camera/devices`), the `auto_fallback` camera setting, online
+update checks (`/api/system/updates`) and the `system.update_check_*` settings.
+Breaking changes will increment the application version. The WebSocket binary
+layout is fixed by `V:B>dQ` / `>dI`; check the `hello.protocol` fields rather
+than assuming a future layout.
 
 The server does not implement CORS. Browser clients must be served from the
 same origin. Native clients can call the API directly but must handle cookies

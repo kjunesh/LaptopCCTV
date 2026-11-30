@@ -1,4 +1,4 @@
-# Laptop CCTV Server - installer build helper
+# Lycandrone Server - installer build helper
 #
 # Examples:
 #   .\installer\build_installer.ps1                 # online dependency install at setup time
@@ -63,7 +63,7 @@ function Invoke-Checked {
     }
 }
 
-Write-Host "Laptop CCTV Server installer build" -ForegroundColor Green
+Write-Host "Lycandrone Server installer build" -ForegroundColor Green
 Write-Host "Project root: $ProjectRoot"
 
 if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot "backend\run.py"))) {
@@ -136,14 +136,25 @@ if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
 }
 
-$setup = Join-Path $OutputDir "LaptopCCTV-Setup-1.1.0.exe"
+$setup = Join-Path $OutputDir "Lycandrone-Server-Setup-1.2.0.exe"
 if (-not (Test-Path -LiteralPath $setup)) {
-    $setup = Get-ChildItem -LiteralPath $OutputDir -Filter "LaptopCCTV-Setup-*.exe" |
+    $setup = Get-ChildItem -LiteralPath $OutputDir -Filter "Lycandrone-Server-Setup-*.exe" |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
 }
 if (-not $setup) {
     throw "The installer was not produced in $OutputDir"
 }
 $size = [math]::Round((Get-Item -LiteralPath $setup).Length / 1MB, 1)
+$setupName = Split-Path -Leaf $setup
+$hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
+$sumsPath = Join-Path $OutputDir "SHA256SUMS.txt"
+$sums = @()
+if (Test-Path -LiteralPath $sumsPath) {
+    $sums = @(Get-Content -LiteralPath $sumsPath | Where-Object { $_ -and ($_ -notmatch "\s$([regex]::Escape($setupName))$") })
+}
+$sums += "$hash  $setupName"
+Set-Content -LiteralPath $sumsPath -Value $sums -Encoding ascii
 Write-Host ""
 Write-Host "Installer ready: $setup ($size MB)" -ForegroundColor Green
+Write-Host "SHA-256: $hash"
+Write-Host "Checksums: $sumsPath"

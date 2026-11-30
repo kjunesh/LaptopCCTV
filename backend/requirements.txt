@@ -1,4 +1,4 @@
-# Laptop CCTV Server - Python dependencies (target: Python 3.12 / Windows 10-11)
+# Lycandrone Server - Python dependencies (target: Python 3.12 / Windows 10-11)
 
 -r requirements-runtime.txt
 

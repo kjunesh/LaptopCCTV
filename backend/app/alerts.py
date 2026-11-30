@@ -199,7 +199,7 @@ class AlertService:
         if not (alerts.smtp_host and recipients and sender):
             return False, "SMTP host, sender or recipients are missing"
         email = EmailMessage()
-        email["Subject"] = "Laptop CCTV: motion detected"
+        email["Subject"] = "Lycandrone: motion detected"
         email["From"] = sender
         email["To"] = ", ".join(recipients)
         email.set_content(message)
@@ -242,7 +242,7 @@ class AlertService:
     def send_test(self, channel: str) -> tuple[bool, str]:
         alerts = self.settings.get().alerts
         message = (
-            "Laptop CCTV test alert\n"
+            "Lycandrone test alert\n"
             f"Sent {datetime.now().isoformat(timespec='seconds')}\n"
             f"Dashboard: {public_base_url(self.startup)}/"
         )

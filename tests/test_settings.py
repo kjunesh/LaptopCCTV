@@ -42,6 +42,15 @@ def test_defaults() -> None:
     assert settings.secondary_camera.fps == 10
 
 
+def test_camera_brightness_default_and_validation() -> None:
+    assert CameraSettings().brightness == 100
+    assert CameraSettings(brightness=150).brightness == 150
+    with pytest.raises(ValidationError):
+        CameraSettings(brightness=49)
+    with pytest.raises(ValidationError):
+        CameraSettings(brightness=201)
+
+
 def test_secondary_camera_distinct_source() -> None:
     enabled = RuntimeSettings(
         secondary_camera={"enabled": True, "source": "1"},
@@ -249,3 +258,27 @@ def test_listener_receives_validated_copy(settings_store: SettingsStore) -> None
 def test_payload_must_be_object(settings_store: SettingsStore) -> None:
     with pytest.raises(ValueError):
         settings_store.update([])  # type: ignore[arg-type]
+
+
+def test_camera_usb_fallback_and_update_settings(settings_store: SettingsStore) -> None:
+    settings = settings_store.get()
+    assert settings.camera.auto_fallback is True
+    assert settings.secondary_camera.auto_fallback is True
+    assert settings.system.update_check_enabled is True
+    assert settings.system.update_manifest_url == ""
+
+    updated = settings_store.update(
+        {
+            "camera": {"source": "9", "auto_fallback": False},
+            "system": {
+                "update_manifest_url": "https://updates.example.com/latest.json",
+                "update_check_enabled": False,
+            },
+        }
+    )
+    assert updated.camera.auto_fallback is False
+    assert updated.system.update_manifest_url == "https://updates.example.com/latest.json"
+    assert updated.system.update_check_enabled is False
+
+    with pytest.raises(ValidationError):
+        settings_store.update({"system": {"update_manifest_url": "file:///etc/passwd"}})

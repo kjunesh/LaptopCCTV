@@ -1,10 +1,11 @@
 # Windows installer
 
-The installer is built with **Inno Setup 6.3 or newer**. It installs the app
-into `C:\Program Files\LaptopCCTV`, stores runtime data in
+The installer is built with **Inno Setup 6.3 or newer**. It installs a new copy
+of the app into `C:\Program Files\Lycandrone`, stores runtime data in
 `C:\ProgramData\LaptopCCTV`, creates a Python virtual environment, registers
 the `LaptopCCTV` service for automatic startup, opens the firewall, creates
-shortcuts and launches the setup wizard.
+shortcuts and launches the setup wizard. The service and data identifiers are
+kept for seamless upgrades from earlier Lycandrone builds.
 
 ## Build
 
@@ -46,7 +47,7 @@ To allow signed local scripts permanently without administrator rights:
 Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
 ```
 
-The output is `dist\LaptopCCTV-Setup-1.1.0.exe`.
+The output is `dist\Lycandrone-Server-Setup-1.2.0.exe`.
 
 `-Bundle` downloads the official Python 3.12 installer and Windows wheels into
 `installer\build`. Those files are **not** committed to source control and can
@@ -60,7 +61,7 @@ internet access for `pip install`.
 ## Silent install
 
 ```bat
-LaptopCCTV-Setup-1.1.0.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="desktopicon,firewall"
+Lycandrone-Server-Setup-1.2.0.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="desktopicon,firewall"
 ```
 
 The post-install step still registers and starts the service. It does not open
@@ -76,7 +77,7 @@ installer with the same silent switches.
 ## Installer actions
 
 1. Stops and removes a previous `LaptopCCTV` service registration.
-2. Copies application files, docs, service scripts and the Inno helper scripts.
+2. Copies application files, logo assets, docs, service scripts and the Inno helper scripts.
 3. Installs Python 3.12 if missing and a bundled Python installer is present.
 4. Creates `.venv` and installs `backend\requirements-runtime.txt`.
 5. Writes `config\config.json` with `data_dir=C:\ProgramData\LaptopCCTV` and
@@ -99,7 +100,7 @@ want to remove all data.
 To remove it from an elevated PowerShell:
 
 ```powershell
-.\installer\scripts\uninstall.ps1 -InstallDir "C:\Program Files\LaptopCCTV" -DataDir "C:\ProgramData\LaptopCCTV" -RemoveData
+.\installer\scripts\uninstall.ps1 -InstallDir "C:\Program Files\Lycandrone" -DataDir "C:\ProgramData\LaptopCCTV" -RemoveData
 ```
 
 ## Manual post-install
@@ -108,7 +109,7 @@ If Inno Setup cannot run the helper, run it manually as Administrator:
 
 ```powershell
 .\installer\scripts\postinstall.ps1 `
-  -InstallDir "C:\Program Files\LaptopCCTV" `
+  -InstallDir "C:\Program Files\Lycandrone" `
   -DataDir "C:\ProgramData\LaptopCCTV" `
   -Interactive
 ```

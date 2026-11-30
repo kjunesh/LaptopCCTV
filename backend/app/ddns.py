@@ -112,7 +112,7 @@ class DdnsService:
                 self._running = False
 
     def _call_provider(self, cfg: DdnsSettings, ip: str) -> tuple[bool, str]:
-        headers = {"User-Agent": "LaptopCCTV/1.0"}
+        headers = {"User-Agent": "LycandroneServer/1.0"}
         with httpx.Client(timeout=15.0, follow_redirects=False, headers=headers) as client:
             if cfg.provider == "duckdns":
                 subdomain = cfg.domain.strip().lower()

@@ -5,11 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow, noarchive">
   <title>{{ title }} · Lycandrone Server</title>
-  <link rel="icon" href="/static/img/lycandrone.svg" type="image/svg+xml">
+  <link rel="icon" href="/static/img/favicon.ico" sizes="any">
+  <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/img/favicon.png">
   <link rel="stylesheet" href="/static/vendor/bootstrap/bootstrap.min.css">
   <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
-  <link rel="stylesheet" href="/static/css/app.css">
-  <script src="/static/js/theme-init.js"></script>
+  <link rel="stylesheet" href="/static/css/app.css?v={{ version }}">
+  <script src="/static/js/theme-init.js?v={{ version }}"></script>
 </head>
 <body class="error-page">
   <div class="auth-backdrop" aria-hidden="true">
@@ -18,7 +20,7 @@
     <div class="auth-glow auth-glow-b"></div>
   </div>
   <main class="error-card">
-    <img src="/static/img/lycandrone.svg" width="52" height="52" alt="">
+    <img src="/static/img/logo-mark.png" width="64" height="64" alt="">
     <div class="error-code">{{ status_code }}</div>
     <h1>{{ title }}</h1>
     <p>{{ message }}</p>

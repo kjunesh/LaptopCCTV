@@ -1,4 +1,4 @@
-; Laptop CCTV Server - Inno Setup 6 installer
+; Lycandrone Server - Inno Setup 6 installer
 ;
 ; Build with installer\build_installer.ps1 (recommended), or directly:
 ;   ISCC.exe installer\LaptopCCTV.iss /DSourceRoot="C:\path\to\LaptopCCTV"
@@ -7,9 +7,9 @@
 ;   installer\build\python-3.12.10-amd64.exe
 ;   installer\build\wheels\*.whl
 
-#define MyAppName "Laptop CCTV Server"
-#define MyAppVersion "1.1.0"
-#define MyAppPublisher "Laptop CCTV Project"
+#define MyAppName "Lycandrone Server"
+#define MyAppVersion "1.2.0"
+#define MyAppPublisher "Lycandrone"
 #define MyAppId "{{4E2F7C2A-6D3B-4C8E-9A51-7B2E9D4C1F30}"
 #define MyServiceName "LaptopCCTV"
 
@@ -26,13 +26,13 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-DefaultDirName={autopf}\LaptopCCTV
+DefaultDirName={autopf}\Lycandrone
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 DisableDirPage=no
 UsePreviousAppDir=yes
 OutputDir={#OutputDir}
-OutputBaseFilename=LaptopCCTV-Setup-{#MyAppVersion}
+OutputBaseFilename=Lycandrone-Server-Setup-{#MyAppVersion}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -41,7 +41,9 @@ PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
-SetupIconFile={#SourceRoot}\frontend\static\img\favicon.ico
+SetupIconFile={#SourceRoot}\installer\assets\setup.ico
+WizardImageFile={#SourceRoot}\installer\assets\wizard-image.bmp
+WizardSmallImageFile={#SourceRoot}\installer\assets\wizard-small.bmp
 UninstallDisplayIcon={app}\frontend\static\img\favicon.ico
 UninstallDisplayName={#MyAppName}
 SetupLogging=yes
@@ -74,12 +76,12 @@ Source: "{#SourceRoot}\installer\build\python-3.12.10-amd64.exe"; DestDir: "{tmp
 Source: "{#SourceRoot}\installer\build\wheels\*"; DestDir: "{tmp}\wheels"; Flags: skipifsourcedoesntexist recursesubdirs createallsubdirs deleteafterinstall
 
 [Icons]
-Name: "{group}\Laptop CCTV Server"; Filename: "{app}\LaptopCCTV.url"; WorkingDir: "{app}"; IconFilename: "{app}\frontend\static\img\favicon.ico"; IconIndex: 0; Comment: "Open the Laptop CCTV dashboard"
-Name: "{group}\Uninstall Laptop CCTV Server"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\Laptop CCTV Server"; Filename: "{app}\LaptopCCTV.url"; Tasks: desktopicon; IconFilename: "{app}\frontend\static\img\favicon.ico"; IconIndex: 0; Comment: "Open the Laptop CCTV dashboard"
+Name: "{group}\Lycandrone Server"; Filename: "{app}\LaptopCCTV.url"; WorkingDir: "{app}"; IconFilename: "{app}\frontend\static\img\favicon.ico"; IconIndex: 0; Comment: "Open the Lycandrone Server dashboard"
+Name: "{group}\Uninstall Lycandrone Server"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\Lycandrone Server"; Filename: "{app}\LaptopCCTV.url"; Tasks: desktopicon; IconFilename: "{app}\frontend\static\img\favicon.ico"; IconIndex: 0; Comment: "Open the Lycandrone Server dashboard"
 
 [Run]
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\installer\scripts\postinstall.ps1"" -InstallDir ""{app}"" -DataDir ""{commonappdata}\LaptopCCTV"" -Port 8080 -BundleDir ""{tmp}"" -PythonInstaller ""{tmp}\python\python-3.12.10-amd64.exe"" {code:InteractiveParam} {code:FirewallParam}"; WorkingDir: "{app}"; StatusMsg: "Configuring Laptop CCTV Server..."; Flags: runhidden waituntilterminated
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\installer\scripts\postinstall.ps1"" -InstallDir ""{app}"" -DataDir ""{commonappdata}\LaptopCCTV"" -Port 8080 -BundleDir ""{tmp}"" -PythonInstaller ""{tmp}\python\python-3.12.10-amd64.exe"" {code:InteractiveParam} {code:FirewallParam}"; WorkingDir: "{app}"; StatusMsg: "Configuring Lycandrone Server..."; Flags: runhidden waituntilterminated
 
 [UninstallRun]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\installer\scripts\uninstall.ps1"" -InstallDir ""{app}"" -DataDir ""{commonappdata}\LaptopCCTV"""; Flags: runhidden waituntilterminated; RunOnceId: "RemoveLaptopCCTVService"

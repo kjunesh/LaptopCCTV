@@ -1,4 +1,4 @@
-# Laptop CCTV Server - uninstall helper
+# Lycandrone Server - uninstall helper
 #
 # Stops and removes the Windows service and firewall rule before Inno Setup
 # deletes the application files.  Recordings, the database and logs under the
@@ -45,6 +45,8 @@ for ($i = 0; $i -lt 40; $i++) {
 Write-Log "Removing Windows Firewall rules"
 try {
     Get-NetFirewallRule -DisplayName "Laptop CCTV Server*" -ErrorAction SilentlyContinue |
+        Remove-NetFirewallRule -ErrorAction SilentlyContinue
+    Get-NetFirewallRule -DisplayName "Lycandrone Server*" -ErrorAction SilentlyContinue |
         Remove-NetFirewallRule -ErrorAction SilentlyContinue
 } catch {
     Write-Log "Could not remove firewall rules: $($_.Exception.Message)"

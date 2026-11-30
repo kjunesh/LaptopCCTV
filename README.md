@@ -1,7 +1,7 @@
-# Laptop CCTV Server
+# Lycandrone Server
 
 Turn a Windows 10/11 laptop with a built-in or USB webcam into a private,
-always-on CCTV camera. Laptop CCTV Server provides a low-latency live view with
+always-on CCTV camera. Lycandrone Server provides a low-latency live view with
 synchronized audio, local recording, motion alerts, a responsive web dashboard,
 and a Windows service that starts at boot without a signed-in user.
 
@@ -9,8 +9,9 @@ and a Windows service that starts at boot without a signed-in user.
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?logo=windows&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)
 
-> **Status:** Version 1.1.0. The application, dashboard, recording pipeline,
-> WebSocket A/V (including dual live cameras), Windows service host and
+> **Status:** Version 1.2.0. The application, dashboard, logo-themed UI,
+> recording pipeline, WebSocket A/V (including dual live cameras), camera
+> discovery, USB auto-fallback, online update checks, Windows service host and
 > installer sources are included. The camera pipeline was validated with the
 > built-in simulator, a real microphone and two physical cameras; validate
 > webcam access on your target laptop, especially when running as a Windows
@@ -25,13 +26,21 @@ and a Windows service that starts at boot without a signed-in user.
 - **Dual cameras** – use the built-in webcam and a USB camera at the same time.
   Recording, motion detection, alerts and audio stay on the primary camera;
   the secondary camera is live-view only.
+- **Camera discovery** – a **Detect cameras** button lists built-in and USB
+  devices with their DirectShow source numbers. If a configured index is
+  missing (for example after moving a USB camera to another port), the server
+  can automatically switch to another detected camera.
+- **Online access and upgrades** – the System page shows internet reachability
+  and checks a configurable HTTPS release manifest for new versions and
+  installer links.
 - **Recording** – continuous or motion-triggered H.264/AAC MP4 files with
   post-roll, thumbnails, snapshots and event links. Uses the bundled
   `imageio-ffmpeg` binary and falls back to OpenCV when ffmpeg is unavailable.
 - **Motion detection** – adjustable sensitivity, minimum area, cooldown,
   consecutive-frame confirmation and optional saved snapshots.
-- **Dashboard** – dark, responsive Bootstrap 5 UI with Live View, Recordings,
-  Motion Events, Settings, Users, Logs and System pages.
+- **Dashboard** – dark and light responsive Bootstrap 5 UI in the Lycandrone
+  navy/orange palette, with Live View, Recordings, Motion Events, Settings,
+  Users, Logs and System pages.
 - **Security** – bcrypt password hashing, database-backed sessions, HttpOnly
   cookies, CSRF protection, login rate limiting, optional IP/CIDR allow-list,
   first-run setup token, security headers and TLS support.
@@ -101,7 +110,7 @@ such as the integrated webcam while a USB camera remains primary.
 
 # Or build and run the installer:
 .\installer\build_installer.ps1 -Bundle
-dist\LaptopCCTV-Setup-1.1.0.exe
+dist\Lycandrone-Server-Setup-1.2.0.exe
 ```
 
 If PowerShell blocks local scripts with *"running scripts is disabled on this
@@ -112,19 +121,21 @@ build):
 installer\build_installer.cmd -Bundle
 ```
 
-The offline build in `dist\` includes Python 3.12.10 and 34 wheels. Verify it
-with `Get-FileHash dist\LaptopCCTV-Setup-1.1.0.exe -Algorithm SHA256`; the
-expected checksum is recorded in `dist\SHA256SUMS.txt`.
+The offline build in `dist\` includes Python 3.12.10 and all runtime wheels.
+Verify it with `Get-FileHash dist\Lycandrone-Server-Setup-1.2.0.exe -Algorithm SHA256`;
+the checksum is recorded in `dist\SHA256SUMS.txt`.
 
-The installer places the application in `C:\Program Files\LaptopCCTV`, stores
-data in `C:\ProgramData\LaptopCCTV`, creates the `LaptopCCTV` service, opens the
-firewall for private networks, creates shortcuts and opens the setup wizard.
-See [docs/INSTALL.md](docs/INSTALL.md) and [installer/README.md](installer/README.md).
+The installer places a new installation in `C:\Program Files\Lycandrone`, stores
+data in `C:\ProgramData\LaptopCCTV`, creates the backward-compatible
+`LaptopCCTV` service, opens the firewall for private networks, creates
+shortcuts and opens the setup wizard. Upgrades keep the previous application
+folder and all existing data. See [docs/INSTALL.md](docs/INSTALL.md) and
+[installer/README.md](installer/README.md).
 
 Silent install:
 
 ```bat
-LaptopCCTV-Setup-1.1.0.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="desktopicon,firewall"
+Lycandrone-Server-Setup-1.2.0.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="desktopicon,firewall"
 ```
 
 ## First-run checklist
@@ -303,4 +314,4 @@ Interactive OpenAPI docs are disabled by default. Start with
 
 ## Version
 
-Laptop CCTV Server 1.1.0 · built for Windows 10/11 · Python 3.12.
+Lycandrone Server 1.2.0 · built for Windows 10/11 · Python 3.12.

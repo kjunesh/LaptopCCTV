@@ -1,4 +1,4 @@
-"""Command-line administration for Laptop CCTV Server.
+"""Command-line administration for Lycandrone Server.
 
 This tool is intended for installers and local administrators.  It does not
 start the web server, camera or recorder.

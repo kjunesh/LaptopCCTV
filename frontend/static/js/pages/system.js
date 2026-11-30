@@ -137,6 +137,16 @@ export async function init(ctx) {
         <div class="kv-list" id="networkKv"></div>
       </div>
 
+      <div class="panel">
+        <div class="section-head mb-3">
+          <div><h2>Online &amp; updates</h2><p>Internet reachability and the latest available release.</p></div>
+          <button class="btn btn-ghost btn-sm" type="button" id="updateCheckBtn"><i class="bi bi-cloud-arrow-down me-2"></i>Check online</button>
+        </div>
+        <div class="readonly-grid" id="onlineGrid"></div>
+        <div id="updateNotes" class="hint-box mt-3 d-none"></div>
+        <div class="hint-box mt-3"><i class="bi bi-lightning-charge"></i><span>Fastest access: use the LAN address on the same Wi-Fi. Away from home, use Dynamic DNS with a port-forward, Tailscale, or a Cloudflare Tunnel. HTTPS is recommended when the dashboard is reachable from the internet.</span></div>
+      </div>
+
       <div class="panel qr-card">
         <div class="section-head mb-3">
           <div><h2>Scan to connect</h2><p>Point a phone camera at the code to open the dashboard.</p></div>
@@ -215,7 +225,7 @@ export async function init(ctx) {
     const app = payload.app || {};
     const process = payload.process || {};
     byId("appKv").innerHTML = [
-      kvRow("Application", `${ctx.esc(app.name || "Laptop CCTV Server")} <span class="mono">v${ctx.esc(app.version || "")}</span>`),
+      kvRow("Application", `${ctx.esc(app.name || "Lycandrone Server")} <span class="mono">v${ctx.esc(app.version || "")}</span>`),
       kvRow("Environment", `<span class="badge-soft ${app.environment === "service" ? "info" : "muted"}">${ctx.esc(app.environment || "console")}</span>`),
       kvRow("Started", ctx.esc(ctx.formatDate(app.started_at))),
       kvRow("Server uptime", ctx.esc(app.uptime_human || "—")),
@@ -358,6 +368,64 @@ export async function init(ctx) {
     renderNetwork({ network: payload.network, ddns: payload.ddns });
   }
 
+  function renderOnline(payload) {
+    const internet = payload.internet || {};
+    const online = Boolean(internet.online);
+    const status = !payload.configured
+      ? '<span class="badge-soft muted">Not configured</span>'
+      : payload.error
+        ? '<span class="badge-soft warning"><span class="status-dot status-dot-warn"></span>Check failed</span>'
+        : payload.update_available
+          ? '<span class="badge-soft warning"><span class="status-dot status-dot-warn"></span>Update available</span>'
+          : '<span class="badge-soft ok"><span class="status-dot status-dot-ok"></span>Up to date</span>';
+    const download = payload.download_url && payload.update_available
+      ? `<a class="btn btn-primary btn-sm" href="${ctx.esc(payload.download_url)}" target="_blank" rel="noopener noreferrer"><i class="bi bi-download me-2"></i>Download ${ctx.esc(payload.latest_version || "update")}</a>`
+      : "—";
+    byId("onlineGrid").innerHTML = [
+      readonlyItem("Internet", online
+        ? `<span class="badge-soft ok"><span class="status-dot status-dot-ok"></span>Online</span>${internet.latency_ms != null ? ` · ${ctx.esc(internet.latency_ms)} ms` : ""}`
+        : `<span class="badge-soft danger"><span class="status-dot status-dot-danger"></span>Offline</span>`),
+      readonlyItem("Current version", `<span class="mono">v${ctx.esc(payload.current_version || "—")}</span>`),
+      readonlyItem("Latest version", payload.latest_version ? `<span class="mono">v${ctx.esc(payload.latest_version)}</span>${payload.published_at ? `<div class="form-text">${ctx.esc(payload.published_at)}</div>` : ""}` : "—"),
+      readonlyItem("Release status", status),
+      readonlyItem("Update", download),
+      readonlyItem("Last checked", payload.checked_at ? ctx.esc(ctx.timeAgo(payload.checked_at)) : "Never"),
+    ].join("");
+    const notes = byId("updateNotes");
+    if (notes) {
+      const message = payload.error
+        ? payload.error
+        : payload.notes
+          ? payload.notes
+          : "";
+      notes.textContent = message;
+      notes.classList.toggle("d-none", !message);
+      notes.classList.toggle("warning", Boolean(payload.error));
+    }
+  }
+
+  async function loadUpdates(force = false, button = null) {
+    if (button) ctx.setBusy(button, true, "Checking…");
+    try {
+      const payload = await ctx.api(`/api/system/updates${force ? "?refresh=1" : ""}`);
+      renderOnline(payload);
+      if (force) {
+        ctx.toast(
+          payload.update_available
+            ? `Version ${payload.latest_version} is available.`
+            : payload.error
+              ? payload.error
+              : "This server is up to date.",
+          payload.error ? "warning" : payload.update_available ? "info" : "success"
+        );
+      }
+    } catch (error) {
+      if (button) ctx.toast(error.message, "danger");
+    } finally {
+      if (button) ctx.setBusy(button, false);
+    }
+  }
+
   async function load(refresh = false) {
     const current = ++requestId;
     try {
@@ -441,6 +509,7 @@ export async function init(ctx) {
   byId("systemCleanup").addEventListener("click", (event) => cleanup(event.currentTarget));
   byId("systemCleanupInline").addEventListener("click", (event) => cleanup(event.currentTarget));
   byId("publicIpRefresh").addEventListener("click", (event) => refreshPublicIp(event.currentTarget));
+  byId("updateCheckBtn").addEventListener("click", (event) => loadUpdates(true, event.currentTarget));
 
   qrSelect.addEventListener("change", () => {
     qrTarget = qrSelect.value;
@@ -465,6 +534,7 @@ export async function init(ctx) {
   });
 
   await load();
+  loadUpdates(false);
   timer = setInterval(() => {
     if (!document.hidden) load();
   }, 10000);

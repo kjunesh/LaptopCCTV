@@ -1,4 +1,4 @@
-"""SQLAlchemy ORM models for Laptop CCTV Server."""
+"""SQLAlchemy ORM models for Lycandrone Server."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Windows service host for Laptop CCTV Server.
+"""Windows service host for Lycandrone Server.
 
 The service runs the same FastAPI/uvicorn application as ``backend/run.py`` but
 without a console window.  Install, remove and control it with the batch files
@@ -32,7 +32,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 SERVICE_NAME = "LaptopCCTV"
-SERVICE_DISPLAY_NAME = "Laptop CCTV Server"
+SERVICE_DISPLAY_NAME = "Lycandrone Server"
 SERVICE_DESCRIPTION = (
     "Always-on local CCTV server with live video/audio, motion recording, "
     "web dashboard and remote access."
@@ -358,7 +358,7 @@ class LaptopCCTVService(win32serviceutil.ServiceFramework if WINDOWS_SERVICE_SUP
 
 def _print_usage() -> None:
     print(
-        "Laptop CCTV Server Windows service host\n"
+        "Lycandrone Server Windows service host\n"
         "Usage (run as Administrator):\n"
         "  python service\\laptopcctv_service.py --startup auto install\n"
         "  python service\\laptopcctv_service.py --wait 30 start\n"

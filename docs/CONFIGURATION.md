@@ -1,6 +1,6 @@
 # Configuration
 
-Laptop CCTV Server has two configuration layers:
+Lycandrone Server has two configuration layers:
 
 | Layer | Stored in | Changed by | Restart needed |
 | --- | --- | --- | --- |
@@ -105,6 +105,7 @@ Example:
 | `name` | `Front Door` | 1-60 chars: letters, digits, space, `. _ - ( )` | Shown in the dashboard, recordings and alerts. |
 | `source` | `"0"` | Device index `0`-`32`, `rtsp://`, `rtsps://`, `http://`, `https://`, or `simulator` | `simulator` generates a synthetic test pattern. |
 | `backend` | `auto` | `auto`, `dshow`, `msmf`, `any` | Windows capture API. Try `dshow` for older USB cameras and `msmf` for modern built-in cameras. |
+| `auto_fallback` | `true` | bool | If the configured source cannot be opened, try another detected camera once. The dashboard shows the active source and offers **Detect cameras** to make the change permanent. |
 | `width` / `height` | 1280 / 720 | 320-3840 / 240-2160 (even values) | The driver may choose the nearest supported mode. |
 | `fps` | 15 | 1-60 | Capture rate. Motion detection runs at up to 10 checks/s. |
 | `fourcc` | `MJPG` | Empty or four characters | `MJPG` often gives higher FPS over USB 2.0; `YUY2` can improve color quality but uses more bandwidth. |
@@ -114,6 +115,7 @@ Example:
 | `low_stream_fps` | 5 | 1-15, capped at `stream_fps` | Low-profile rate for slow links and MJPEG. |
 | `low_stream_quality` | 55 | 30-90 | Low-profile JPEG quality. |
 | `snapshot_quality` | 90 | 50-95 | Motion snapshots and `/api/stream/snapshot.jpg` default. |
+| `brightness` | 100 | 50-200 | Software brightness applied to captured frames (100 is unchanged). |
 
 When the camera source or capture fields change, the camera pipeline restarts
 automatically. The live WebSocket reconnects on the client side.
@@ -129,6 +131,7 @@ accepts the same capture and JPEG fields as `camera`, plus `enabled`.
 | `name` | `Laptop Webcam` | 1-60 chars | Shown on the secondary live tile. |
 | `source` | `"1"` | Device index, RTSP/HTTP URL, or `simulator` | Must differ from `camera.source` while enabled. |
 | `backend` | `auto` | `auto`, `dshow`, `msmf`, `any` | Windows capture API. |
+| `auto_fallback` | `true` | bool | Use another detected camera if this source is unavailable. Must still differ from the primary source. |
 | `width` / `height` | 1280 / 720 | 320-3840 / 240-2160 | Requested capture size. |
 | `fps` | 10 | 1-60 | Capture rate. |
 | `fourcc` | `MJPG` | Empty or four characters | `MJPG` is recommended at 720p and above. |
@@ -138,6 +141,7 @@ accepts the same capture and JPEG fields as `camera`, plus `enabled`.
 | `low_stream_fps` | 4 | 1-15, capped at `stream_fps` | Low-profile rate. |
 | `low_stream_quality` | 50 | 30-90 | Low-profile JPEG quality. |
 | `snapshot_quality` | 90 | 50-95 | `/api/stream/snapshot.jpg?camera=secondary` default. |
+| `brightness` | 100 | 50-200 | Software brightness applied to captured frames (100 is unchanged). |
 
 Recording, motion events, alerts and audio remain on the primary camera. The
 server rejects enabling the secondary camera with the same `source` as the
@@ -238,6 +242,8 @@ See [ALERTS.md](ALERTS.md) for provider setup.
 | --- | --- | --- |
 | `public_ip_enabled` | `true` | Allow public-IP discovery. |
 | `public_ip_interval_minutes` | `10` | 5-1440; minimum refresh interval. |
+| `update_check_enabled` | `true` | Allow the System page to check internet reachability and the release manifest. |
+| `update_manifest_url` | `""` | HTTPS (or HTTP) URL to a JSON release manifest or a GitHub `releases/latest` API response. Empty disables release checks. |
 
 ## Secrets
 

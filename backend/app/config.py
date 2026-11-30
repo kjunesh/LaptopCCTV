@@ -3,7 +3,7 @@
 Everything that must be known before the database, camera or web server starts
 lives in ``config/config.json``.  All paths are derived from ``data_dir`` so the
 application can keep code and data in separate locations (for example
-``C:\\Program Files\\LaptopCCTV`` and ``C:\\ProgramData\\LaptopCCTV``).
+``C:\\Program Files\\Lycandrone`` and ``C:\\ProgramData\\LaptopCCTV``).
 """
 
 from __future__ import annotations

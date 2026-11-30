@@ -1,4 +1,4 @@
-"""Console entry point for Laptop CCTV Server.
+"""Console entry point for Lycandrone Server.
 
 Usage::
 

@@ -5,13 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow, noarchive">
   <meta name="csrf-token" content="{{ csrf_token }}">
-  <meta name="theme-color" content="#0b0f16">
+  <meta name="theme-color" content="#000052">
   <title>{{ page_title }} · Lycandrone Server</title>
-  <link rel="icon" href="/static/img/lycandrone.svg" type="image/svg+xml">
+  <link rel="icon" href="/static/img/favicon.ico" sizes="any">
+  <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/img/favicon.png">
   <link rel="stylesheet" href="/static/vendor/bootstrap/bootstrap.min.css">
   <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
-  <link rel="stylesheet" href="/static/css/app.css">
-  <script src="/static/js/theme-init.js"></script>
+  <link rel="stylesheet" href="/static/css/app.css?v={{ version }}">
+  <script src="/static/js/theme-init.js?v={{ version }}"></script>
 </head>
 <body class="app-page"
       data-page="{{ page }}"
@@ -26,7 +28,7 @@
 
   <aside class="app-sidebar" id="appSidebar">
     <div class="sidebar-brand">
-      <img src="/static/img/lycandrone.svg" width="38" height="38" alt="">
+      <img src="/static/img/logo-mark.png" width="40" height="40" alt="">
       <div>
         <div class="sidebar-name">Lycandrone</div>
         <div class="sidebar-sub">Server</div>
@@ -149,6 +151,6 @@
   </div>
 
   <script src="/static/vendor/bootstrap/bootstrap.bundle.min.js" defer></script>
-  <script type="module" src="/static/js/app.js"></script>
+  <script type="module" src="/static/js/app.js?v={{ version }}"></script>
 </body>
 </html>

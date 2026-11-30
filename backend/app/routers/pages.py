@@ -63,7 +63,7 @@ def _render_page(request: Request, page: str) -> HTMLResponse:
         "app.html",
         {
             "page": page,
-            "page_title": PAGE_TITLES.get(page, "Laptop CCTV"),
+            "page_title": PAGE_TITLES.get(page, "Lycandrone Server"),
             "nav_items": items,
             "user": {"username": auth.username, "role": auth.role, "id": auth.user_id},
             "csrf_token": auth.csrf_token,

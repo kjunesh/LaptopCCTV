@@ -17,7 +17,7 @@ Invoke-WebRequest http://127.0.0.1:8080/healthz -UseBasicParsing
 Get-Content C:\ProgramData\LaptopCCTV\logs\app.log -Tail 80
 
 # Service-host log (installer layout)
-Get-Content "C:\Program Files\LaptopCCTV\logs\service.log" -Tail 80
+Get-Content "C:\Program Files\Lycandrone\logs\service.log" -Tail 80
 
 # Is the port listening?
 netstat -ano | findstr :8080
@@ -46,7 +46,7 @@ afterward; DEBUG logs grow quickly.
 Reset a password:
 
 ```powershell
-cd "C:\Program Files\LaptopCCTV"
+cd "C:\Program Files\Lycandrone"
 .\.venv\Scripts\python.exe backend\manage.py reset-password admin
 ```
 
@@ -177,8 +177,8 @@ See [ALERTS.md](ALERTS.md#troubleshooting). Quick checks:
 4. Check the firewall rule:
 
    ```powershell
-   Get-NetFirewallRule -DisplayName "Laptop CCTV Server*" | Format-List
-   Get-NetFirewallPortFilter -AssociatedNetFirewallRule (Get-NetFirewallRule -DisplayName "Laptop CCTV Server*")
+   Get-NetFirewallRule -DisplayName "Lycandrone Server*" | Format-List
+   Get-NetFirewallPortFilter -AssociatedNetFirewallRule (Get-NetFirewallRule -DisplayName "Lycandrone Server*")
    ```
 
 5. Confirm `host` is `0.0.0.0` (not `127.0.0.1`).

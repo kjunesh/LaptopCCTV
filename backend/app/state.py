@@ -20,6 +20,7 @@ from .security import SecurityService
 from .settings_store import SettingsStore
 from .streaming import LiveHub
 from .system import SystemMonitor
+from .updates import UpdateService
 
 
 @dataclass
@@ -38,6 +39,7 @@ class AppServices:
     alerts: AlertService
     ddns: DdnsService
     system: SystemMonitor
+    updates: UpdateService
     frontend_dir: Path
     version: str = __version__
     started_at: float = field(default_factory=time.time)

@@ -1,6 +1,6 @@
 # Alerts
 
-Laptop CCTV Server can send a notification when motion is detected. Two
+Lycandrone Server can send a notification when motion is detected. Two
 channels are supported independently:
 
 - **Telegram** — a bot sends a message or photo to a chat, group or channel.
@@ -107,7 +107,7 @@ The dashboard link uses `public_url` from `config\config.json` when set,
 otherwise the local bind address. Set `public_url` if alerts are read outside
 the LAN; a `127.0.0.1` link is useless on a phone.
 
-For email, the subject is always `Laptop CCTV: motion detected`. For Telegram,
+For email, the subject is always `Lycandrone: motion detected`. For Telegram,
 the same text is the caption or message body.
 
 ## Testing

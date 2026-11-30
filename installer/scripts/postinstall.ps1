@@ -1,4 +1,4 @@
-# Laptop CCTV Server - post-install configuration
+# Lycandrone Server - post-install configuration
 #
 # Called by the Inno Setup installer after files have been copied.  It creates
 # the virtual environment, installs Python dependencies, configures the data
@@ -6,7 +6,7 @@
 # interactive install) opens the first-run setup wizard.
 #
 # Manual use (elevated PowerShell):
-#   .\installer\scripts\postinstall.ps1 -InstallDir "C:\Program Files\LaptopCCTV" `
+#   .\installer\scripts\postinstall.ps1 -InstallDir "C:\Program Files\Lycandrone" `
 #       -DataDir "C:\ProgramData\LaptopCCTV" -Interactive
 
 [CmdletBinding()]
@@ -196,9 +196,11 @@ function Configure-Files {
 }
 
 function Add-FirewallRule {
-    $ruleName = "Laptop CCTV Server (TCP $script:EffectivePort)"
+    $ruleName = "Lycandrone Server (TCP $script:EffectivePort)"
     try {
         Get-NetFirewallRule -DisplayName "Laptop CCTV Server*" -ErrorAction SilentlyContinue |
+            Remove-NetFirewallRule -ErrorAction SilentlyContinue
+        Get-NetFirewallRule -DisplayName "Lycandrone Server*" -ErrorAction SilentlyContinue |
             Remove-NetFirewallRule -ErrorAction SilentlyContinue
         New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Action Allow `
             -Protocol TCP -LocalPort $script:EffectivePort -Profile Domain,Private | Out-Null
@@ -320,7 +322,7 @@ function Show-SetupInformation {
     $target = if ($token) { "$($script:BaseUrl)/setup" } else { "$($script:BaseUrl)/login" }
     $infoPath = Join-Path $script:EffectiveDataDir "install-info.txt"
     $info = @(
-        "Laptop CCTV Server",
+        "Lycandrone Server",
         "Dashboard: $($script:BaseUrl)/",
         "Setup wizard: $target",
         "Setup token file: $tokenPath",
@@ -334,7 +336,7 @@ function Show-SetupInformation {
         return
     }
 
-    $message = "Laptop CCTV Server is installed and running.`r`n`r`n"
+    $message = "Lycandrone Server is installed and running.`r`n`r`n"
     $message += "Dashboard: $($script:BaseUrl)/`r`n"
     if ($token) {
         $message += "`r`nFirst-run setup token:`r`n$token`r`n`r`n"
@@ -344,7 +346,7 @@ function Show-SetupInformation {
     }
     try {
         $shell = New-Object -ComObject WScript.Shell
-        $null = $shell.Popup($message, 0, "Laptop CCTV Server", 64)
+        $null = $shell.Popup($message, 0, "Lycandrone Server", 64)
     } catch {
         Write-Log "Could not display the setup message: $($_.Exception.Message)" "WARN"
     }
@@ -364,7 +366,7 @@ $script:BaseUrl = "http://127.0.0.1:$Port"
 $script:Failure = $null
 
 try {
-    Write-Log "Laptop CCTV Server post-install started"
+    Write-Log "Lycandrone Server post-install started"
     Write-Log "Install directory: $InstallDir"
     if (-not (Test-Administrator)) {
         throw "The post-install step must run elevated."
@@ -421,8 +423,8 @@ try {
         try {
             $shell = New-Object -ComObject WScript.Shell
             $null = $shell.Popup(
-                "Laptop CCTV Server setup did not finish.`r`n`r`n$($_.Exception.Message)`r`n`r`nSee $script:EffectiveDataDir\logs\install.log for details.",
-                0, "Laptop CCTV Server", 16
+                "Lycandrone Server setup did not finish.`r`n`r`n$($_.Exception.Message)`r`n`r`nSee $script:EffectiveDataDir\logs\install.log for details.",
+                0, "Lycandrone Server", 16
             )
         } catch { }
     }

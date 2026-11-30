@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from ..audio import AudioManager
+from ..camera_devices import enumerate_camera_devices
 from ..security import AuthContext, require_admin, require_admin_csrf
 from ..utils import find_ffmpeg
 from .common import audit_action, get_services
@@ -93,6 +94,48 @@ def update_settings(
     result = services.settings.public_dict()
     result["ok"] = True
     return result
+
+
+@router.get("/api/camera/devices")
+def camera_devices(
+    request: Request,
+    backend: str = "auto",
+    _user: AuthContext = Depends(require_admin),
+) -> dict[str, Any]:
+    """List connected cameras and the indices OpenCV will use."""
+
+    services = get_services(request)
+    settings = services.settings.get()
+    preferred = (backend or "auto").strip().lower()
+    if preferred not in {"auto", "dshow", "msmf", "any"}:
+        raise HTTPException(status_code=400, detail="backend must be auto, dshow, msmf or any")
+    if preferred == "auto":
+        preferred = settings.camera.backend if settings.camera.backend in {"dshow", "msmf"} else "dshow"
+    devices, error = enumerate_camera_devices(preferred)
+    statuses = services.camera_statuses()
+    active_sources = {
+        status.get("camera_id"): status.get("source_active")
+        for status in statuses
+        if status.get("camera_id")
+    }
+    return {
+        "ok": not error,
+        "backend": preferred,
+        "devices": [device.as_dict() for device in devices],
+        "error": error,
+        "configured": {
+            "primary": settings.camera.source,
+            "secondary": settings.secondary_camera.source,
+        },
+        "enabled": {
+            "primary": True,
+            "secondary": settings.secondary_camera.enabled,
+        },
+        "active": {
+            "primary": active_sources.get("primary"),
+            "secondary": active_sources.get("secondary"),
+        },
+    }
 
 
 @router.post("/api/camera/restart")

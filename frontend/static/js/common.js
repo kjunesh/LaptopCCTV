@@ -1,4 +1,4 @@
-/* Shared helpers for the Laptop CCTV dashboard. */
+/* Shared helpers for the Lycandrone dashboard. */
 
 export class ApiError extends Error {
   constructor(message, status, payload) {
@@ -404,7 +404,7 @@ export function initTheme() {
       icon.className = `bi ${theme === "dark" ? "bi-moon-stars" : "bi-sun"}`;
     });
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", theme === "dark" ? "#0b0f16" : "#eef3f8");
+    if (meta) meta.setAttribute("content", theme === "dark" ? "#050518" : "#f3f4fa");
   };
   apply(document.documentElement.getAttribute("data-bs-theme") || "dark");
   if (toggle) {

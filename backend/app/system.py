@@ -241,7 +241,7 @@ class SystemMonitor:
                 response = httpx.get(
                     url,
                     timeout=5.0,
-                    headers={"User-Agent": f"LaptopCCTV/{__version__}", "Accept": "application/json, text/plain"},
+                    headers={"User-Agent": f"LycandroneServer/{__version__}", "Accept": "application/json, text/plain"},
                     follow_redirects=True,
                 )
                 if response.status_code != 200:

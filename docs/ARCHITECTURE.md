@@ -1,6 +1,6 @@
 # Architecture
 
-Laptop CCTV Server is a single-process Python application: FastAPI/uvicorn
+Lycandrone Server is a single-process Python application: FastAPI/uvicorn
 serves the dashboard and API, while background threads capture media, write
 recordings, run retention, send alerts and update DDNS. SQLite stores metadata;
 media files stay on local disk.

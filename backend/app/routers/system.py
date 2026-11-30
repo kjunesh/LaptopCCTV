@@ -160,6 +160,16 @@ def system_network(
     }
 
 
+@router.get("/api/system/updates")
+def system_updates(
+    request: Request,
+    refresh: int = 0,
+    _user: AuthContext = Depends(require_admin),
+) -> dict[str, Any]:
+    services = get_services(request)
+    return services.updates.check(force=bool(refresh))
+
+
 @router.post("/api/system/cleanup")
 async def run_cleanup(
     request: Request, _user: AuthContext = Depends(require_admin_csrf)

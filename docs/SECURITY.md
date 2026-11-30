@@ -1,6 +1,6 @@
 # Security
 
-Laptop CCTV Server is designed for a trusted LAN first and for carefully
+Lycandrone Server is designed for a trusted LAN first and for carefully
 controlled remote access second. It is not a hardened internet-facing appliance.
 This page describes the controls that are implemented, what they do not cover,
 and how to operate the system safely.

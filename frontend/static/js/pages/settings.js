@@ -137,6 +137,13 @@ export async function init(ctx) {
               <h3><i class="bi bi-camera-video me-2"></i>Camera</h3>
               <p>Capture device, resolution and stream quality. Changes reopen the camera automatically.</p>
             </div>
+            <div class="camera-discovery mb-3">
+              <div class="d-flex flex-wrap align-items-center gap-2">
+                <button class="btn btn-ghost btn-sm" type="button" id="cameraDetectBtn"><i class="bi bi-search me-2"></i>Detect cameras</button>
+                <span class="small text-muted-soft" id="cameraDetectStatus">Find the source numbers for built-in and USB cameras.</span>
+              </div>
+              <div class="camera-device-list mt-2" id="cameraDeviceList"></div>
+            </div>
             <div class="row g-3">
               ${textField("camera.name", "Camera name", "Shown in the dashboard, recordings and alerts.", "Front Door")}
               ${textField("camera.source", "Video source", "0 = default webcam, 1+ = USB cameras, an RTSP/HTTP URL, or simulator.", "0")}
@@ -146,6 +153,7 @@ export async function init(ctx) {
                 { value: "msmf", label: "Media Foundation" },
                 { value: "any", label: "Any" },
               ], "DirectShow is often the most compatible with USB webcams.")}
+              ${checkField("camera.auto_fallback", "Auto-detect another camera", "If this source is missing, use the next detected built-in or USB camera.", "col-sm-6 col-xl-4")}
               <div class="col-sm-6 col-xl-4">
                 <label class="form-label" for="cameraPreset">Resolution preset</label>
                 <select class="form-select" id="cameraPreset"></select>
@@ -161,6 +169,7 @@ export async function init(ctx) {
               ${numField("camera.low_stream_fps", "Low-bandwidth FPS", 1, 15, 1)}
               ${numField("camera.low_stream_quality", "Low-bandwidth quality", 30, 90, 1)}
               ${numField("camera.snapshot_quality", "Snapshot quality", 50, 95, 1, "JPEG quality for snapshots and thumbnails.")}
+              ${numField("camera.brightness", "Brightness", 50, 200, 1, "100 is normal. Higher values brighten the live view, snapshots and recordings.")}
             </div>
 
             <hr class="hr-soft my-3">
@@ -178,6 +187,7 @@ export async function init(ctx) {
                 { value: "msmf", label: "Media Foundation" },
                 { value: "any", label: "Any" },
               ], "DirectShow is often the most compatible with USB webcams.")}
+              ${checkField("secondary_camera.auto_fallback", "Auto-detect another camera", "If this source is missing, use the next detected camera that is not already in use.", "col-sm-6 col-xl-4")}
               <div class="col-sm-6 col-xl-4">
                 <label class="form-label" for="secondaryCameraPreset">Resolution preset</label>
                 <select class="form-select" id="secondaryCameraPreset"></select>
@@ -193,6 +203,7 @@ export async function init(ctx) {
               ${numField("secondary_camera.low_stream_fps", "Low-bandwidth FPS", 1, 15, 1)}
               ${numField("secondary_camera.low_stream_quality", "Low-bandwidth quality", 30, 90, 1)}
               ${numField("secondary_camera.snapshot_quality", "Snapshot quality", 50, 95, 1, "JPEG quality for secondary snapshots.")}
+              ${numField("secondary_camera.brightness", "Brightness", 50, 200, 1, "100 is normal. Higher values brighten the secondary live view.")}
             </div>
             <div class="hint-box mt-3"><i class="bi bi-info-circle"></i><span>The primary and secondary cameras must use different sources. A USB webcam that is open in the Windows Camera app cannot be used by the service.</span></div>
 
@@ -353,6 +364,15 @@ export async function init(ctx) {
               ${checkField("system.public_ip_enabled", "Discover public IP", "Used for the dashboard connection panel, DDNS and QR codes.", "col-sm-6 col-xl-3")}
               ${numField("system.public_ip_interval_minutes", "Public IP refresh (minutes)", 5, 1440, 1)}
             </div>
+            <hr class="hr-soft my-3">
+            <div class="section-head">
+              <div><h3>Online access &amp; updates</h3><p>Internet checks and release announcements for this server.</p></div>
+            </div>
+            <div class="row g-3">
+              ${checkField("system.update_check_enabled", "Check online for updates", "Allows the System page to check your release manifest and show new versions.", "col-sm-6 col-xl-3")}
+              ${textField("system.update_manifest_url", "Release manifest URL", "HTTPS JSON manifest or GitHub releases API URL. Leave blank to turn update checks off.", "https://example.com/lycandrone-release.json", "col-12")}
+            </div>
+            <div class="hint-box mt-3"><i class="bi bi-globe2"></i><span>The manifest can be a small JSON file with <span class="mono">version</span>, <span class="mono">download_url</span> and <span class="mono">notes</span>, or a GitHub <span class="mono">releases/latest</span> API response. Downloads are never installed automatically; the System page links to the installer so you can run it when convenient.</span></div>
             <hr class="hr-soft my-3">
             <div class="section-head"><div><h3>Startup configuration</h3><p>Read-only here; edit the JSON file and restart the service.</p></div></div>
             <div class="readonly-grid" id="serverConfigGrid"></div>
@@ -518,6 +538,8 @@ export async function init(ctx) {
     if (!grid) return;
     const enabled = camera.enabled !== false;
     const online = enabled && Boolean(camera.online);
+    const fallback = Boolean(camera.fallback_active);
+    const activeSource = camera.source_active || camera.source || "—";
     const ffmpeg = camera.ffmpeg || ffmpegPath || "—";
     let state;
     if (!enabled) {
@@ -527,10 +549,13 @@ export async function init(ctx) {
     } else {
       state = '<span class="badge-soft danger"><span class="status-dot status-dot-danger"></span>Offline</span>';
     }
+    const sourceValue = fallback
+      ? `<span class="mono">${ctx.esc(camera.source)}</span> <i class="bi bi-arrow-right"></i> <span class="mono">${ctx.esc(activeSource)}</span> <span class="badge-soft warning">Auto</span>`
+      : `<span class="mono">${ctx.esc(activeSource)}</span>`;
     grid.innerHTML = [
       readonlyItem("State", state),
       readonlyItem("Device", ctx.esc(camera.simulated ? `${camera.name} (simulator)` : camera.name || "—")),
-      readonlyItem("Source", `<span class="mono">${ctx.esc(camera.source || "—")}</span>`),
+      readonlyItem("Source", sourceValue),
       readonlyItem("Resolution", ctx.esc(`${camera.width || "—"} × ${camera.height || "—"}`)),
       readonlyItem("Measured FPS", ctx.esc(camera.fps ?? "—")),
       readonlyItem("Reconnects", ctx.esc(camera.reconnects ?? 0)),
@@ -539,12 +564,109 @@ export async function init(ctx) {
     ].join("");
     const error = byId(errorId);
     if (error) {
+      let html = "";
       if (!enabled) {
-        error.innerHTML = '<div class="hint-box mt-3"><i class="bi bi-info-circle"></i><span>Enable this camera above to start the second live feed.</span></div>';
+        html = '<div class="hint-box mt-3"><i class="bi bi-info-circle"></i><span>Enable this camera above to start the second live feed.</span></div>';
       } else {
-        error.innerHTML = camera.error ? `<div class="hint-box warning mt-3"><i class="bi bi-exclamation-triangle"></i><span>${ctx.esc(camera.error)}</span></div>` : "";
+        if (fallback) {
+          html += `<div class="hint-box mt-3"><i class="bi bi-lightbulb"></i><span>Source ${ctx.esc(camera.source)} was unavailable, so this camera is using source ${ctx.esc(activeSource)}. Choose the detected device in the list above and save to make it permanent.</span></div>`;
+        }
+        if (camera.error) {
+          html += `<div class="hint-box warning mt-3"><i class="bi bi-exclamation-triangle"></i><span>${ctx.esc(camera.error)}</span></div>`;
+        }
       }
+      error.innerHTML = html;
     }
+  }
+
+  function renderCameraDevices(payload) {
+    const list = byId("cameraDeviceList");
+    const status = byId("cameraDetectStatus");
+    if (!list || !status) return;
+    const devices = Array.isArray(payload.devices) ? payload.devices : [];
+    if (!devices.length) {
+      list.innerHTML = "";
+      status.innerHTML = payload.error
+        ? `<span class="text-warning">${ctx.esc(payload.error)}</span>`
+        : "No cameras reported. Connect a USB camera and try again.";
+      return;
+    }
+    const configuredPrimary = String(payload.configured?.primary ?? "");
+    const configuredSecondary = String(payload.configured?.secondary ?? "");
+    const activePrimary = String(payload.active?.primary ?? "");
+    const activeSecondary = String(payload.active?.secondary ?? "");
+    status.textContent = `${devices.length} camera${devices.length === 1 ? "" : "s"} detected with ${payload.backend || "DirectShow"}.`;
+    list.innerHTML = devices.map((device) => {
+      const source = String(device.source ?? device.index);
+      const tags = [];
+      if (source === configuredPrimary) tags.push('<span class="badge-soft info">Primary source</span>');
+      if (source === configuredSecondary) tags.push('<span class="badge-soft info">Secondary source</span>');
+      if (source === activePrimary) tags.push('<span class="badge-soft ok">Live primary</span>');
+      if (source === activeSecondary) tags.push('<span class="badge-soft ok">Live secondary</span>');
+      const kind = device.kind === "built-in"
+        ? '<span class="badge-soft muted">Built-in</span>'
+        : device.kind === "virtual"
+          ? '<span class="badge-soft warning">Virtual</span>'
+          : '<span class="badge-soft muted">USB</span>';
+      return `<div class="camera-device">
+        <div class="device-icon"><i class="bi bi-camera-video"></i></div>
+        <div class="min-w-0">
+          <div class="device-name">${ctx.esc(device.name || `Camera ${source}`)}</div>
+          <div class="device-meta">Source <span class="mono">${ctx.esc(source)}</span> · ${ctx.esc(device.backend || "dshow")}</div>
+        </div>
+        <div class="device-tags">${kind}${tags.join("")}</div>
+        <div class="device-actions">
+          <button class="btn btn-ghost btn-sm" type="button" data-use-camera="primary" data-index="${ctx.esc(source)}">Use as primary</button>
+          <button class="btn btn-ghost btn-sm" type="button" data-use-camera="secondary" data-index="${ctx.esc(source)}">Use as secondary</button>
+        </div>
+      </div>`;
+    }).join("");
+  }
+
+  async function detectCameras() {
+    const button = byId("cameraDetectBtn");
+    const status = byId("cameraDetectStatus");
+    const backendInput = form.querySelector('[data-setting="camera.backend"]');
+    const backend = backendInput ? backendInput.value : "auto";
+    if (status) status.textContent = "Looking for cameras…";
+    ctx.setBusy(button, true, "Detecting…");
+    try {
+      const payload = await ctx.api(`/api/camera/devices?backend=${encodeURIComponent(backend)}`);
+      renderCameraDevices(payload);
+      if (!payload.devices?.length && payload.error) ctx.toast(payload.error, "warning");
+    } catch (error) {
+      if (status) status.innerHTML = `<span class="text-warning">${ctx.esc(error.message)}</span>`;
+      ctx.toast(error.message, "danger");
+    } finally {
+      ctx.setBusy(button, false);
+    }
+  }
+
+  function applyDetectedDevice(index, target) {
+    const primaryInput = form.querySelector('[data-setting="camera.source"]');
+    const secondaryInput = form.querySelector('[data-setting="secondary_camera.source"]');
+    const secondaryEnabled = form.querySelector('[data-setting="secondary_camera.enabled"]');
+    if (!primaryInput || !secondaryInput) return;
+    if (target === "secondary") {
+      if (String(primaryInput.value).trim() === String(index)) {
+        ctx.toast("Choose a camera that is different from the primary camera.", "warning");
+        return;
+      }
+      secondaryInput.value = String(index);
+      if (secondaryEnabled) secondaryEnabled.checked = true;
+    } else {
+      if (secondaryEnabled?.checked && String(secondaryInput.value).trim() === String(index)) {
+        ctx.toast("That camera is already selected as the secondary camera.", "warning");
+        return;
+      }
+      primaryInput.value = String(index);
+    }
+    markDirty(true);
+    showSection("camera");
+    ctx.toast(
+      `Source ${index} selected for the ${target} camera. Save changes to apply.`,
+      "info"
+    );
   }
 
   function renderAudioStatus(audio) {
@@ -768,6 +890,13 @@ export async function init(ctx) {
 
   wirePreset("cameraPreset", "camera");
   wirePreset("secondaryCameraPreset", "secondary_camera");
+
+  byId("cameraDetectBtn").addEventListener("click", detectCameras);
+  byId("cameraDeviceList").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-use-camera]");
+    if (!button) return;
+    applyDetectedDevice(button.dataset.index, button.dataset.useCamera);
+  });
 
   document.querySelectorAll(".settings-nav [data-section]").forEach((button) => {
     button.addEventListener("click", () => showSection(button.dataset.section));

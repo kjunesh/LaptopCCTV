@@ -1,7 +1,7 @@
 # Hardware notes
 
 This page covers choosing and validating a laptop, webcam, microphone, storage
-and network for Laptop CCTV Server. The application is hardware-neutral, but
+and network for Lycandrone Server. The application is hardware-neutral, but
 USB bandwidth, driver behavior and Windows Session 0 have a large effect on
 reliability.
 

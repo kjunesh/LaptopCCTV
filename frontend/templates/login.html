@@ -5,11 +5,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="theme-color" content="#000052">
   <title>Sign in · Lycandrone Server</title>
-  <link rel="icon" href="/static/img/lycandrone.svg" type="image/svg+xml">
+  <link rel="icon" href="/static/img/favicon.ico" sizes="any">
+  <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/img/favicon.png">
   <link rel="stylesheet" href="/static/vendor/bootstrap/bootstrap.min.css">
   <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
-  <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="stylesheet" href="/static/css/app.css?v={{ version }}">
 </head>
 <body class="auth-page" data-next="{{ next }}">
   <div class="auth-backdrop" aria-hidden="true">
@@ -21,7 +24,7 @@
   <main class="auth-shell">
     <section class="auth-brand d-none d-lg-flex">
       <div class="brand-lockup">
-        <img src="/static/img/lycandrone.svg" width="54" height="54" alt="" class="brand-logo-lg">
+        <img src="/static/img/logo-mark.png" width="64" height="64" alt="" class="brand-logo-lg">
         <div>
           <div class="brand-eyebrow">SECURITY APPLIANCE</div>
           <h1>Lycandrone<br><span>Server</span></h1>
@@ -43,7 +46,7 @@
       <div class="auth-card">
         <div class="auth-card-head">
           <div class="auth-mobile-brand">
-            <img src="/static/img/lycandrone.svg" width="38" height="38" alt="">
+            <img src="/static/img/logo-mark.png" width="38" height="38" alt="">
             <span>Lycandrone</span>
           </div>
           <h2>Welcome back</h2>
@@ -90,6 +93,6 @@
     </section>
   </main>
 
-  <script src="/static/js/login.js"></script>
+  <script src="/static/js/login.js?v={{ version }}"></script>
 </body>
 </html>
