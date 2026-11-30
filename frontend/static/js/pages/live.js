@@ -80,6 +80,9 @@ function cameraCard(meta, isPrimary) {
         ${isPrimary ? `<button class="video-btn" type="button" id="audioBtn" aria-pressed="false" title="Enable live audio">
           <i class="bi bi-volume-mute"></i><span class="label">Audio off</span>
         </button>
+        <button class="video-btn" type="button" id="talkBtn" aria-pressed="false" title="Click to talk through the remote speakers">
+          <i class="bi bi-mic"></i><span class="label">Talk</span>
+        </button>
         <button class="video-btn" type="button" id="qualityBtn" title="Switch both feeds between high and low bandwidth">
           <i class="bi bi-badge-hd"></i><span class="label" id="qualityLabel">HD</span>
         </button>` : ""}
@@ -487,6 +490,11 @@ export async function init(ctx) {
   let pingTimer = null;
   let latencyMs = null;
   let audioAvailable = false;
+  let talkSocket = null;
+  let talkContext = null;
+  let talkProcessor = null;
+  let talkStream = null;
+  let talking = false;
   let recentRefreshAt = 0;
 
   function serverNow() {
@@ -651,6 +659,93 @@ export async function init(ctx) {
     socket?.send(JSON.stringify({ type: "audio", enabled: false }));
     updateAudioButton();
   }
+  function toggleTalk() {
+    if (talking) stopTalk(); else startTalk();
+  }
+
+  function updateTalkButton() {
+    const button = byId("talkBtn");
+    if (!button) return;
+    button.classList.toggle("active", talking);
+    button.setAttribute("aria-pressed", String(talking));
+    const icon = button.querySelector("i");
+    if (icon) icon.className = `bi ${talking ? "bi-mic-fill" : "bi-mic"}`;
+    const label = button.querySelector(".label");
+    if (label) label.textContent = talking ? "Talking" : "Talk";
+  }
+
+  async function startTalk() {
+    if (talking) return;
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (error) {
+      ctx.toast("Microphone permission is required to talk.", "danger");
+      return;
+    }
+    const AudioCtor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtor) {
+      ctx.toast("This browser does not support microphone capture.", "danger");
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    const context = new AudioCtor({ sampleRate: 48000 });
+    const source = context.createMediaStreamSource(stream);
+    const processor = context.createScriptProcessor(4096, 1, 1);
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const socket = new WebSocket(`${protocol}//${window.location.host}/ws/talk`);
+    socket.binaryType = "arraybuffer";
+    socket.onopen = () => {
+      processor.onaudioprocess = (event) => {
+        const input = event.inputBuffer.getChannelData(0);
+        const pcm = new Int16Array(input.length);
+        for (let i = 0; i < input.length; i += 1) {
+          const sample = Math.max(-1, Math.min(1, input[i]));
+          pcm[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+        }
+        if (socket.readyState === WebSocket.OPEN) socket.send(pcm.buffer);
+      };
+      source.connect(processor);
+      processor.connect(context.destination);
+      talkStream = stream;
+      talkContext = context;
+      talkProcessor = processor;
+      talkSocket = socket;
+      talking = true;
+      updateTalkButton();
+      ctx.toast("Talking. Click Talk again to stop.", "success");
+    };
+    socket.onclose = () => {
+      if (talking) stopTalk();
+    };
+    socket.onerror = () => {
+      ctx.toast("Talk channel failed.", "danger");
+      stopTalk();
+    };
+  }
+
+  function stopTalk() {
+    if (talkProcessor) {
+      talkProcessor.disconnect();
+      talkProcessor.onaudioprocess = null;
+      talkProcessor = null;
+    }
+    if (talkContext) {
+      talkContext.close().catch(() => {});
+      talkContext = null;
+    }
+    if (talkStream) {
+      talkStream.getTracks().forEach((track) => track.stop());
+      talkStream = null;
+    }
+    if (talkSocket) {
+      try { talkSocket.close(); } catch (error) {}
+      talkSocket = null;
+    }
+    talking = false;
+    updateTalkButton();
+  }
+
 
   function updateQualityButton() {
     const label = byId("qualityLabel");
@@ -947,6 +1042,7 @@ export async function init(ctx) {
   }
 
   byId("audioBtn").addEventListener("click", toggleAudio);
+  byId("talkBtn")?.addEventListener("click", toggleTalk);
   byId("qualityBtn").addEventListener("click", toggleQuality);
   byId("pageSnapshotBtn").addEventListener("click", (event) => saveSnapshot("primary", event.currentTarget));
   byId("quickSnapshot").addEventListener("click", (event) => saveSnapshot("primary", event.currentTarget));

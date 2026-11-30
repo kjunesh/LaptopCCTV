@@ -36,7 +36,7 @@ import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response, StreamingResponse
 
-from .audio import AudioPacket
+from .audio import AudioPacket, TalkbackPlayer
 from .camera import StreamFrame
 from .security import AuthContext, SESSION_COOKIE, get_current_user
 
@@ -447,6 +447,54 @@ async def live_websocket(websocket: WebSocket, profile: str = "hi", audio: bool 
             task.cancel()
         await asyncio.gather(*senders, return_exceptions=True)
         hub.unregister(client)
+
+
+# ---------------------------------------------------------------- talkback
+_talk_lock = threading.Lock()
+_talk_player: Optional[TalkbackPlayer] = None
+
+
+@router.websocket("/ws/talk")
+async def talk_websocket(websocket: WebSocket) -> None:
+    global _talk_player
+    services = _services(websocket)
+    ip = _client_ip(services, websocket.headers, websocket.client.host if websocket.client else "")
+    if not services.security.ip_allowed(ip):
+        await websocket.close(code=4403)
+        return
+    if not _ws_origin_allowed(services, websocket):
+        await websocket.close(code=4403)
+        return
+    token = websocket.cookies.get(SESSION_COOKIE, "")
+    user = services.security.session_from_token(token)
+    if user is None:
+        await websocket.close(code=4401)
+        return
+
+    with _talk_lock:
+        if _talk_player is not None:
+            await websocket.close(code=4409)
+            return
+        player = TalkbackPlayer()
+        if not player.start():
+            await websocket.close(code=4500)
+            return
+        _talk_player = player
+
+    await websocket.accept()
+    try:
+        while True:
+            data = await websocket.receive_bytes()
+            player.feed(data)
+    except (WebSocketDisconnect, RuntimeError, asyncio.CancelledError):
+        pass
+    except Exception:
+        LOG.debug("Talk websocket closed with an error", exc_info=True)
+    finally:
+        player.stop()
+        with _talk_lock:
+            if _talk_player is player:
+                _talk_player = None
 
 
 # ---------------------------------------------------------------------- MJPEG

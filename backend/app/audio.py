@@ -101,6 +101,81 @@ class WaveSink:
         return self._frames / float(self.sample_rate)
 
 
+class TalkbackPlayer:
+    """Play PCM16 audio received from a browser on the server's default output."""
+
+    def __init__(self, sample_rate: int = 48000) -> None:
+        self._sample_rate = sample_rate
+        self._lock = threading.Lock()
+        self._buffer = bytearray()
+        self._stream: Any = None
+        self._error = ""
+
+    def start(self) -> bool:
+        try:
+            import numpy as np
+            import sounddevice as sd
+        except Exception as exc:  # pragma: no cover - depends on host
+            self._error = f"sounddevice is not available: {exc}"
+            return False
+
+        def callback(outdata, frames, time_info, status) -> None:  # type: ignore[no-untyped-def]
+            needed = frames * 2
+            with self._lock:
+                if len(self._buffer) >= needed:
+                    chunk = bytes(self._buffer[:needed])
+                    del self._buffer[:needed]
+                else:
+                    chunk = bytes(self._buffer) + (b"\x00" * (needed - len(self._buffer)))
+                    self._buffer.clear()
+            import numpy as np
+
+            outdata[:] = np.frombuffer(chunk, dtype=np.int16).reshape(-1, 1)
+
+        try:
+            self._stream = sd.OutputStream(
+                samplerate=self._sample_rate,
+                channels=1,
+                dtype="int16",
+                callback=callback,
+                blocksize=1024,
+            )
+            self._stream.start()
+            return True
+        except Exception as exc:  # pragma: no cover - depends on host
+            self._error = str(exc)
+            self._stream = None
+            return False
+
+    def feed(self, pcm: bytes) -> None:
+        if not pcm:
+            return
+        with self._lock:
+            self._buffer.extend(pcm)
+            max_bytes = self._sample_rate * 2 * 2  # about 2 seconds
+            if len(self._buffer) > max_bytes:
+                del self._buffer[: len(self._buffer) - max_bytes]
+
+    def stop(self) -> None:
+        stream = self._stream
+        self._stream = None
+        if stream is not None:
+            try:
+                stream.stop()
+            except Exception:
+                pass
+            try:
+                stream.close()
+            except Exception:
+                pass
+        with self._lock:
+            self._buffer.clear()
+
+    @property
+    def error(self) -> str:
+        return self._error
+
+
 class AudioManager:
     def __init__(self, settings: AudioSettings) -> None:
         self._settings = settings
