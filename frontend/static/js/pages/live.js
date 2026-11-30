@@ -678,7 +678,7 @@ export async function init(ctx) {
     if (talking) return;
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia({\n        audio: {\n          channelCount: 1,\n          sampleRate: 48000,\n          echoCancellation: true,\n          noiseSuppression: true,\n          autoGainControl: true,\n        },\n      });
     } catch (error) {
       ctx.toast("Microphone permission is required to talk.", "danger");
       return;
@@ -691,7 +691,12 @@ export async function init(ctx) {
     }
     const context = new AudioCtor({ sampleRate: 48000 });
     const source = context.createMediaStreamSource(stream);
-    const processor = context.createScriptProcessor(4096, 1, 1);
+    const talkGain = context.createGain();
+    const talkFilter = context.createBiquadFilter();
+    talkFilter.type = "highpass";
+    talkFilter.frequency.value = 120;
+    const talkGain = context.createGain();
+    talkGain.gain.value = 1.8;
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const socket = new WebSocket(`${protocol}//${window.location.host}/ws/talk`);
     socket.binaryType = "arraybuffer";
@@ -705,7 +710,9 @@ export async function init(ctx) {
         }
         if (socket.readyState === WebSocket.OPEN) socket.send(pcm.buffer);
       };
-      source.connect(processor);
+      source.connect(talkFilter);
+      talkFilter.connect(talkGain);
+      talkGain.connect(processor);
       processor.connect(context.destination);
       talkStream = stream;
       talkContext = context;
