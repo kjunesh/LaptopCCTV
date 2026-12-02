@@ -6,6 +6,7 @@
 ; Optional bundled dependency files (created by build_installer.ps1 -Bundle):
 ;   installer\build\python-3.12.10-amd64.exe
 ;   installer\build\wheels\*.whl
+;   installer\build\vcredist\vc_redist.x64.exe
 
 #define MyAppName "Lycandrone Server"
 #define MyAppVersion "1.2.0"
@@ -51,6 +52,8 @@ CloseApplications=no
 RestartApplications=no
 ; Do not overwrite user data in ProgramData on uninstall.
 AllowNoIcons=yes
+; Require restart if files are in use
+RestartIfNeededByRun=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -58,6 +61,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
 Name: "firewall"; Description: "Open Windows Firewall for LAN access (recommended)"; GroupDescription: "Network access:"; Flags: checkedonce
+Name: "installvcredist"; Description: "Install Visual C++ Redistributable (required for camera/audio)"; GroupDescription: "Dependencies:"; Flags: checkedonce
 
 [Files]
 Source: "{#SourceRoot}\backend\*"; DestDir: "{app}\backend"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__\*,*.pyc,*.pyo"
@@ -74,6 +78,7 @@ Source: "{#SourceRoot}\installer\README.md"; DestDir: "{app}\installer"; Flags: 
 ; Optional offline dependency bundle, prepared by build_installer.ps1 -Bundle.
 Source: "{#SourceRoot}\installer\build\python-3.12.10-amd64.exe"; DestDir: "{tmp}\python"; Flags: skipifsourcedoesntexist deleteafterinstall
 Source: "{#SourceRoot}\installer\build\wheels\*"; DestDir: "{tmp}\wheels"; Flags: skipifsourcedoesntexist recursesubdirs createallsubdirs deleteafterinstall
+Source: "{#SourceRoot}\installer\build\vcredist\*"; DestDir: "{tmp}\vcredist"; Flags: skipifsourcedoesntexist recursesubdirs createallsubdirs deleteafterinstall
 
 [Icons]
 Name: "{group}\Lycandrone Server"; Filename: "{app}\LaptopCCTV.url"; WorkingDir: "{app}"; IconFilename: "{app}\frontend\static\img\favicon.ico"; IconIndex: 0; Comment: "Open the Lycandrone Server dashboard"
@@ -81,7 +86,7 @@ Name: "{group}\Uninstall Lycandrone Server"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Lycandrone Server"; Filename: "{app}\LaptopCCTV.url"; Tasks: desktopicon; IconFilename: "{app}\frontend\static\img\favicon.ico"; IconIndex: 0; Comment: "Open the Lycandrone Server dashboard"
 
 [Run]
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\installer\scripts\postinstall.ps1"" -InstallDir ""{app}"" -DataDir ""{commonappdata}\LaptopCCTV"" -Port 8080 -BundleDir ""{tmp}"" -PythonInstaller ""{tmp}\python\python-3.12.10-amd64.exe"" {code:InteractiveParam} {code:FirewallParam}"; WorkingDir: "{app}"; StatusMsg: "Configuring Lycandrone Server..."; Flags: runhidden waituntilterminated
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\installer\scripts\postinstall.ps1"" -InstallDir ""{app}"" -DataDir ""{commonappdata}\LaptopCCTV"" -Port 8080 -BundleDir ""{tmp}"" -PythonInstaller ""{tmp}\python\python-3.12.10-amd64.exe"" {code:InteractiveParam} {code:FirewallParam} {code:VCppParam}"; WorkingDir: "{app}"; StatusMsg: "Configuring Lycandrone Server..."; Flags: runhidden waituntilterminated
 
 [UninstallRun]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\installer\scripts\uninstall.ps1"" -InstallDir ""{app}"" -DataDir ""{commonappdata}\LaptopCCTV"""; Flags: runhidden waituntilterminated; RunOnceId: "RemoveLaptopCCTVService"
@@ -107,6 +112,14 @@ function FirewallParam(Param: String): String;
 begin
   if WizardIsTaskSelected('firewall') then
     Result := '-Firewall'
+  else
+    Result := '';
+end;
+
+function VCppParam(Param: String): String;
+begin
+  if WizardIsTaskSelected('installvcredist') then
+    Result := '-InstallVCpp'
   else
     Result := '';
 end;

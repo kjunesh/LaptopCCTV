@@ -19,6 +19,7 @@ param(
     [switch]$Firewall,
     [switch]$Interactive,
     [switch]$Offline,
+    [switch]$InstallVCpp,
     [string]$ServiceName = "LaptopCCTV"
 )
 
@@ -207,6 +208,27 @@ function Add-FirewallRule {
         Write-Log "Windows Firewall rule created: $ruleName (Domain, Private)"
     } catch {
         Write-Log "Could not create the firewall rule: $($_.Exception.Message)" "WARN"
+    }
+}
+
+function Install-VCppRedist {
+    if (-not $InstallVCpp) { return }
+    $vcppDir = Join-Path $BundleDir "vcredist"
+    $vcppExe = Join-Path $vcppDir "vc_redist.x64.exe"
+    if (-not (Test-Path -LiteralPath $vcppExe)) {
+        Write-Log "VC++ redistributable not found in bundle, skipping" "WARN"
+        return
+    }
+    Write-Log "Installing Visual C++ Redistributable"
+    try {
+        $process = Start-Process -FilePath $vcppExe -ArgumentList "/install", "/quiet", "/norestart" -Wait -PassThru
+        if ($process.ExitCode -notin @(0, 3010)) {
+            Write-Log "VC++ redistributable install returned exit code $($process.ExitCode)" "WARN"
+        } else {
+            Write-Log "Visual C++ Redistributable installed successfully"
+        }
+    } catch {
+        Write-Log "Failed to install VC++ redistributable: $($_.Exception.Message)" "WARN"
     }
 }
 
@@ -411,6 +433,7 @@ try {
     if ($Firewall) {
         Add-FirewallRule
     }
+    Install-VCppRedist
     Register-Service -VenvPython $venvPython
     Test-Health
     Write-DashboardShortcut

@@ -21,6 +21,9 @@ python -m venv .venv
 # Recommended offline installer: includes Python 3.12 and all wheels.
 .\installer\build_installer.ps1 -Bundle
 
+# Offline installer with Visual C++ Redistributable (for camera/audio on clean machines):
+.\installer\build_installer.ps1 -Bundle -IncludeVCpp
+
 # Rebuild a clean bundle after dependency changes:
 .\installer\build_installer.ps1 -Bundle -Clean
 
@@ -55,13 +58,16 @@ be reused for later builds. The installer passes them to the post-install
 script, which installs dependencies without PyPI when the wheel bundle is
 present (`-Offline` can be added for strict offline deployments).
 
+`-IncludeVCpp` downloads the Visual C++ Redistributable 2015-2022 (x64) which
+is required for camera and audio support on clean Windows installations.
+
 Without `-Bundle`, the target PC needs Python 3.12 (64-bit) installed and
 internet access for `pip install`.
 
 ## Silent install
 
 ```bat
-Lycandrone-Server-Setup-1.2.0.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="desktopicon,firewall"
+Lycandrone-Server-Setup-1.2.0.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="desktopicon,firewall,installvcredist"
 ```
 
 The post-install step still registers and starts the service. It does not open
@@ -83,11 +89,12 @@ installer with the same silent switches.
 5. Writes `config\config.json` with `data_dir=C:\ProgramData\LaptopCCTV` and
    port `8080` if a config does not already exist.
 6. Creates a Domain/Private Windows Firewall rule for the dashboard port.
-7. Registers and starts the `LaptopCCTV` Windows service, with restart-on-
+7. Optionally installs Visual C++ Redistributable (if `/TASKS=installvcredist` or bundled).
+8. Registers and starts the `LaptopCCTV` Windows service, with restart-on-
    failure recovery.
-8. Waits for `/healthz`, writes `LaptopCCTV.url`, then opens `/setup` (or
+9. Waits for `/healthz`, writes `LaptopCCTV.url`, then opens `/setup` (or
    `/login` if an administrator already exists).
-9. Shows the one-time setup token in an interactive install.
+10. Shows the one-time setup token in an interactive install.
 
 ## Uninstall
 
@@ -113,5 +120,52 @@ If Inno Setup cannot run the helper, run it manually as Administrator:
   -DataDir "C:\ProgramData\LaptopCCTV" `
   -Interactive
 ```
+
+For offline installation with bundled dependencies:
+
+```powershell
+.\installer\scripts\postinstall.ps1 `
+  -InstallDir "C:\Program Files\Lycandrone" `
+  -DataDir "C:\ProgramData\LaptopCCTV" `
+  -BundleDir "C:\path\to\bundle" `
+  -Offline
+```
+
+## Remote installation
+
+Use `install_remote.ps1` to deploy to other machines:
+
+```powershell
+# Local silent install with all tasks
+.\install_remote.ps1
+
+# Install on remote machine via WinRM
+.\install_remote.ps1 -TargetMachine "DESKTOP-ABC123" -Credential (Get-Credential)
+
+# Specify custom installer path
+.\install_remote.ps1 -InstallerPath ".\dist\Lycandrone-Server-Setup-1.2.0.exe"
+```
+
+## Verification
+
+Use `install_and_check.ps1` to install and verify the deployment:
+
+```powershell
+# Install and verify
+.\install_and_check.ps1
+
+# Only verify existing installation (skip install)
+.\install_and_check.ps1 -SkipInstall
+```
+
+## Cross-machine deployment checklist
+
+For the installer to work on a clean target machine:
+
+1. **Build with `-Bundle -IncludeVCpp`** - includes Python, all wheels, and VC++ redist
+2. **Run installer with `/TASKS=firewall,installvcredist`** - opens firewall and installs VC++ redist
+3. **Ensure WinRM is configured** for remote installs: `Enable-PSRemoting -Force`
+4. **Target must be Windows 10/11 x64** (MinVersion=10.0 enforced)
+5. **Admin rights required** on target machine
 
 See `docs/INSTALL.md` for prerequisites, upgrade notes and troubleshooting.

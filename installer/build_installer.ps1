@@ -4,6 +4,7 @@
 #   .\installer\build_installer.ps1                 # online dependency install at setup time
 #   .\installer\build_installer.ps1 -Bundle         # include Python 3.12 + wheels (offline install)
 #   .\installer\build_installer.ps1 -Bundle -Clean  # rebuild the dependency bundle
+#   .\installer\build_installer.ps1 -Bundle -IncludeVCpp  # include VC++ redist
 #
 # Requirements:
 #   * Inno Setup 6.3+ (https://jrsoftware.org/isdl.php)
@@ -16,6 +17,7 @@ param(
     [switch]$Clean,
     [switch]$NoDownload,
     [switch]$SkipTests,
+    [switch]$IncludeVCpp,
     [string]$PythonVersion = "3.12.10",
     [string]$InnoCompiler = ""
 )
@@ -26,6 +28,7 @@ $InstallerDir = $PSScriptRoot
 $BuildDir = Join-Path $InstallerDir "build"
 $WheelsDir = Join-Path $BuildDir "wheels"
 $PythonInstaller = Join-Path $BuildDir "python-$PythonVersion-amd64.exe"
+$VCppDir = Join-Path $BuildDir "vcredist"
 if (-not $OutputDir) {
     $OutputDir = Join-Path $ProjectRoot "dist"
 }
@@ -34,6 +37,11 @@ function Write-Step {
     param([string]$Message)
     Write-Host ""
     Write-Host "==> $Message" -ForegroundColor Cyan
+}
+
+function Write-Warn {
+    param([string]$Message)
+    Write-Host "WARNING: $Message" -ForegroundColor Yellow
 }
 
 function Find-InnoCompiler {
@@ -60,6 +68,18 @@ function Invoke-Checked {
     & $FilePath @Arguments
     if ($LASTEXITCODE -ne 0) {
         throw "$Description failed with exit code $LASTEXITCODE"
+    }
+}
+
+function Download-File {
+    param([string]$Url, [string]$OutFile, [string]$Description)
+    Write-Step $Description
+    [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $OutFile -ErrorAction Stop
+    } catch {
+        $errMsg = $_.Exception.Message
+        throw ("Failed to download {0}: {1}" -f $Url, $errMsg)
     }
 }
 
@@ -93,13 +113,12 @@ if ($Bundle) {
         Write-Step "Cleaning dependency bundle"
         if (Test-Path -LiteralPath $WheelsDir) { Remove-Item -LiteralPath $WheelsDir -Recurse -Force }
         if (Test-Path -LiteralPath $PythonInstaller) { Remove-Item -LiteralPath $PythonInstaller -Force }
+        if (Test-Path -LiteralPath $VCppDir) { Remove-Item -LiteralPath $VCppDir -Recurse -Force }
     }
     if (-not $NoDownload) {
         if (-not (Test-Path -LiteralPath $PythonInstaller)) {
             $url = "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-amd64.exe"
-            Write-Step "Downloading Python $PythonVersion"
-            [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
-            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $PythonInstaller
+            Download-File -Url $url -OutFile $PythonInstaller -Description "Downloading Python $PythonVersion"
         } else {
             Write-Host "Using existing $PythonInstaller"
         }
@@ -115,6 +134,18 @@ if ($Bundle) {
             "-d", $WheelsDir,
             "-r", (Join-Path $ProjectRoot "backend\requirements-runtime.txt")
         )
+        
+        if ($IncludeVCpp) {
+            New-Item -ItemType Directory -Force -Path $VCppDir | Out-Null
+            # Visual C++ Redistributable 2015-2022 (x64)
+            $vcppUrl = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
+            $vcppPath = Join-Path $VCppDir "vc_redist.x64.exe"
+            if (-not (Test-Path -LiteralPath $vcppPath)) {
+                Download-File -Url $vcppUrl -OutFile $vcppPath -Description "Downloading Visual C++ Redistributable"
+            } else {
+                Write-Host "Using existing VC++ redistributable"
+            }
+        }
     } else {
         Write-Host "NoDownload specified; using existing bundle files only."
     }
@@ -127,6 +158,10 @@ if ($Bundle) {
     }
     Write-Host "Bundled Python: $PythonInstaller"
     Write-Host "Bundled wheels: $wheelCount files in $WheelsDir"
+    if ($IncludeVCpp -and (Test-Path -LiteralPath $VCppDir)) {
+        $vcppCount = @(Get-ChildItem -LiteralPath $VCppDir -Filter *.exe -ErrorAction SilentlyContinue).Count
+        Write-Host "Bundled VC++ redist: $vcppCount file(s) in $VCppDir"
+    }
 }
 
 $iscc = Find-InnoCompiler
