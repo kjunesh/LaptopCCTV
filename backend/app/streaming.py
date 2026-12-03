@@ -49,8 +49,26 @@ router = APIRouter(tags=["streaming"])
 _VIDEO_HEADER = struct.Struct(">dQ")
 _AUDIO_HEADER = struct.Struct(">dI")
 _MJPEG_BOUNDARY = "laptopcctvframe"
-CAMERA_IDS = ("primary", "secondary")
-CAMERA_INDEX = {"primary": 0, "secondary": 1}
+
+
+def _get_camera_ids(services: AppServices) -> list[str]:
+    """Get all configured camera IDs (disabled cameras stay in the wire protocol)."""
+    return [cam.id for cam in services.multi_cam.list_cameras()]
+
+
+def _get_camera_index_map(services: AppServices) -> dict[str, int]:
+    """Map camera IDs to sequential indices for wire protocol."""
+    return {cam.id: i for i, cam in enumerate(services.multi_cam.list_cameras())}
+
+
+def _default_camera_id(services: AppServices) -> str:
+    """Prefer the first enabled camera for single-camera endpoints."""
+
+    cameras = services.multi_cam.list_cameras()
+    for cam in cameras:
+        if cam.enabled:
+            return cam.id
+    return cameras[0].id if cameras else ""
 
 
 @dataclass
@@ -162,12 +180,19 @@ class LiveHub:
                 client.dropped_audio += 1
 
     # ------------------------------------------------------------- connection
-    def register(self, user: AuthContext, ip: str, profile: str, want_audio: bool) -> LiveClient:
+    def register(
+        self,
+        user: AuthContext,
+        ip: str,
+        profile: str,
+        want_audio: bool,
+        camera_ids: list[str],
+    ) -> LiveClient:
         client = LiveClient(
             id=uuid.uuid4().hex[:12],
             profile=profile if profile in {"hi", "lo"} else "hi",
             want_audio=want_audio,
-            video_queues={camera_id: asyncio.Queue(maxsize=1) for camera_id in CAMERA_IDS},
+            video_queues={camera_id: asyncio.Queue(maxsize=1) for camera_id in camera_ids},
             audio_queue=asyncio.Queue(maxsize=64),
             user=user.username,
             ip=ip,
@@ -253,15 +278,12 @@ def _services(websocket_or_request) -> AppServices:  # type: ignore[no-untyped-d
     return websocket_or_request.app.state.services
 
 
-def _camera_manager(services: AppServices, camera: str):  # type: ignore[no-untyped-def]
-    role = (camera or "primary").strip().lower()
-    if role == "primary":
-        return services.camera
-    if role == "secondary":
-        if services.camera_secondary is None or not services.settings.get().secondary_camera.enabled:
-            raise HTTPException(status_code=503, detail="Secondary camera is disabled")
-        return services.camera_secondary
-    raise HTTPException(status_code=400, detail="camera must be 'primary' or 'secondary'")
+def _get_camera(services: AppServices, camera_id: str):
+    """Get camera source by ID from MultiCameraManager."""
+    cam = services.multi_cam.get_camera(camera_id)
+    if cam is None:
+        raise HTTPException(status_code=400, detail=f"Unknown camera: {camera_id}")
+    return cam
 
 
 def _client_ip(services: AppServices, headers, remote: Optional[str]) -> str:  # type: ignore[no-untyped-def]
@@ -285,13 +307,14 @@ async def _send_json(client: LiveClient, websocket: WebSocket, payload: dict[str
         await asyncio.wait_for(websocket.send_text(json.dumps(payload, separators=(",", ":"))), timeout=10)
 
 
-async def _video_sender(client: LiveClient, websocket: WebSocket, camera_id: str) -> None:
+async def _video_sender(client: LiveClient, websocket: WebSocket, camera_id: str, camera_index_map: dict[str, int]) -> None:
     queue = client.video_queues[camera_id]
     while True:
         frame = await queue.get()
+        cam_idx = camera_index_map.get(frame.camera_id, frame.camera_index)
         payload = (
             b"V"
-            + bytes((CAMERA_INDEX.get(frame.camera_id, frame.camera_index) & 0xFF,))
+            + bytes((cam_idx & 0xFF,))
             + _VIDEO_HEADER.pack(frame.timestamp, frame.frame_id)
             + frame.jpeg
         )
@@ -353,16 +376,20 @@ async def live_websocket(websocket: WebSocket, profile: str = "hi", audio: bool 
     if profile not in {"hi", "lo"}:
         profile = "hi"
 
+    # Get active camera IDs
+    camera_ids = _get_camera_ids(services)
+    camera_index_map = _get_camera_index_map(services)
+
     hub = services.hub
     hub.bind(asyncio.get_running_loop())
-    client = hub.register(user, ip, profile, bool(audio))
+    client = hub.register(user, ip, profile, bool(audio), camera_ids)
     await websocket.accept()
 
     camera_statuses = services.camera_statuses()
     cameras = [
         {
             "camera_id": status.get("camera_id", "primary"),
-            "camera_index": status.get("camera_index", 0),
+            "camera_index": camera_index_map.get(status.get("camera_id", "primary"), 0),
             "enabled": status.get("enabled", True),
             "online": status.get("online", False),
             "name": status.get("name", "Camera"),
@@ -374,8 +401,9 @@ async def live_websocket(websocket: WebSocket, profile: str = "hi", audio: bool 
             "error": status.get("error", ""),
         }
         for status in camera_statuses
+        if status.get("camera_id") in camera_ids
     ]
-    primary = next((item for item in cameras if item["camera_id"] == "primary"), cameras[0])
+    primary = next((item for item in cameras if item["camera_id"] == camera_ids[0]), cameras[0] if cameras else {})
     await _send_json(
         client,
         websocket,
@@ -398,10 +426,10 @@ async def live_websocket(websocket: WebSocket, profile: str = "hi", audio: bool 
 
     senders = [
         asyncio.create_task(
-            _video_sender(client, websocket, camera_id),
+            _video_sender(client, websocket, camera_id, camera_index_map),
             name=f"live-video-{camera_id}-{client.id}",
         )
-        for camera_id in CAMERA_IDS
+        for camera_id in camera_ids
     ]
     senders.extend(
         [
@@ -508,14 +536,16 @@ def _validate_profile(profile: str) -> str:
 async def mjpeg_stream(
     request: Request,
     profile: str = "lo",
-    camera: str = "primary",
+    camera: str = "",
     _user: AuthContext = Depends(get_current_user),
 ) -> StreamingResponse:
     """Multipart MJPEG stream for external players and low-power browsers."""
 
     services: AppServices = request.app.state.services
     profile = _validate_profile(profile)
-    manager = _camera_manager(services, camera)
+    if not camera:
+        camera = _default_camera_id(services)
+    manager = _get_camera(services, camera)
 
     async def generator():
         last_id = -1
@@ -562,11 +592,13 @@ def live_snapshot(
     request: Request,
     quality: int = 90,
     width: int = 0,
-    camera: str = "primary",
+    camera: str = "",
     _user: AuthContext = Depends(get_current_user),
 ) -> Response:
     services: AppServices = request.app.state.services
-    manager = _camera_manager(services, camera)
+    if not camera:
+        camera = _default_camera_id(services)
+    manager = _get_camera(services, camera)
     jpeg = manager.snapshot_jpeg(
         quality=max(40, min(95, quality)),
         max_width=width if width and width >= 160 else None,
@@ -589,11 +621,12 @@ def stream_status(
 ) -> dict[str, Any]:
     services: AppServices = request.app.state.services
     statuses = services.camera_statuses()
+    primary_id = _default_camera_id(services)
     return {
-        "camera": services.camera.status(),
+        "camera": next((s for s in statuses if s.get("camera_id") == primary_id), {}),
         "cameras": statuses,
         "secondary_camera": next(
-            (status for status in statuses if status.get("camera_id") == "secondary"), None
+            (s for s in statuses if s.get("camera_id") == "secondary"), None
         ),
         "audio": services.audio.status(),
         "hub": services.hub.status(),

@@ -78,6 +78,13 @@ def list_events(
             if row[0]
         ]
         items = [event_dict(row, services.paths) for row in rows]
+    cameras = services.multi_cam.list_cameras()
+    primary_motion = {}
+    for cam in cameras:
+        status = services.multi_cam.get_camera_status(cam.id)
+        if status and status.get("motion"):
+            primary_motion = status["motion"]
+            break
     return {
         "items": items,
         "page": page,
@@ -86,7 +93,7 @@ def list_events(
         "pages": max(1, (total + page_size - 1) // page_size),
         "cameras": cameras,
         "summary": {"total": total, "today": today_count, "alerted": alerted_count},
-        "motion": services.camera.status()["motion"],
+        "motion": primary_motion,
     }
 
 

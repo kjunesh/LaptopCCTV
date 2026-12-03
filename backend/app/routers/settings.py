@@ -47,13 +47,9 @@ def get_settings(
         "config_path": str(services.paths.startup_config),
         "data_dir": str(services.paths.data_dir),
     }
-    statuses = services.camera_statuses()
     data["status"] = {
-        "camera": services.camera.status(),
-        "secondary_camera": next(
-            (status for status in statuses if status.get("camera_id") == "secondary"), None
-        ),
-        "cameras": statuses,
+        "camera": services.camera_statuses()[0] if services.camera_statuses() else {},
+        "cameras": services.camera_statuses(),
         "audio": services.audio.status(),
         "ffmpeg": find_ffmpeg() or "",
         "audio_devices": AudioManager.list_devices(),
@@ -110,7 +106,10 @@ def camera_devices(
     if preferred not in {"auto", "dshow", "msmf", "any"}:
         raise HTTPException(status_code=400, detail="backend must be auto, dshow, msmf or any")
     if preferred == "auto":
-        preferred = settings.camera.backend if settings.camera.backend in {"dshow", "msmf"} else "dshow"
+        primary = settings.cameras.get("primary")
+        if primary is None and settings.cameras:
+            primary = next(iter(settings.cameras.values()))
+        preferred = primary.backend if primary and primary.backend in {"dshow", "msmf"} else "dshow"
     devices, error = enumerate_camera_devices(preferred)
     statuses = services.camera_statuses()
     active_sources = {
@@ -118,22 +117,29 @@ def camera_devices(
         for status in statuses
         if status.get("camera_id")
     }
+    infos = services.multi_cam.list_cameras()
+    configured = {cam.id: cam.source for cam in infos}
+    enabled = {cam.id: cam.enabled for cam in infos}
+    active = {cam_id: active_sources.get(cam_id) for cam_id in active_sources}
     return {
         "ok": not error,
         "backend": preferred,
         "devices": [device.as_dict() for device in devices],
         "error": error,
         "configured": {
-            "primary": settings.camera.source,
-            "secondary": settings.secondary_camera.source,
+            "cameras": configured,
+            "primary": configured.get("primary", ""),
+            "secondary": configured.get("secondary", ""),
         },
         "enabled": {
-            "primary": True,
-            "secondary": settings.secondary_camera.enabled,
+            "cameras": enabled,
+            "primary": enabled.get("primary", False),
+            "secondary": enabled.get("secondary", False),
         },
         "active": {
-            "primary": active_sources.get("primary"),
-            "secondary": active_sources.get("secondary"),
+            "cameras": active,
+            "primary": active.get("primary"),
+            "secondary": active.get("secondary"),
         },
     }
 
@@ -146,20 +152,17 @@ def restart_camera(
 ) -> dict[str, Any]:
     services = get_services(request)
     target = (camera or "all").strip().lower()
-    if target not in {"primary", "secondary", "all"}:
-        raise HTTPException(status_code=400, detail="camera must be 'primary', 'secondary' or 'all'")
 
     restarted: list[str] = []
-    if target in {"primary", "all"}:
-        services.camera.restart()
-        restarted.append("primary")
-    if target in {"secondary", "all"}:
-        secondary_enabled = services.settings.get().secondary_camera.enabled
-        if services.camera_secondary is not None and secondary_enabled:
-            services.camera_secondary.restart()
-            restarted.append("secondary")
-        elif target == "secondary":
-            raise HTTPException(status_code=400, detail="Secondary camera is disabled")
+    if target == "all":
+        for cam_id in [cam.id for cam in services.multi_cam.list_cameras()]:
+            if services.multi_cam.restart_camera(cam_id):
+                restarted.append(cam_id)
+    else:
+        if services.multi_cam.restart_camera(target):
+            restarted.append(target)
+        else:
+            raise HTTPException(status_code=404, detail=f"Camera {target} not found")
 
     audit_action(
         request,

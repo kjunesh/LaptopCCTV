@@ -347,6 +347,7 @@ class Recorder:
         camera_name: str,
         resolution: tuple[int, int],
         fps: int,
+        camera_id: str = "",
     ) -> None:
         with self._lock:
             self._camera_name = camera_name or self._camera_name

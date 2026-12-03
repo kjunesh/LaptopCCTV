@@ -8,14 +8,18 @@ from pathlib import Path
 from typing import Optional
 
 from . import __version__
+from .ai_detection import AIDetectionManager
 from .alerts import AlertService
 from .audio import AudioManager
 from .camera import CameraManager
+from .cloud import CloudBackupManager, WebhookManager
 from .config import AppPaths, StartupConfig
 from .database import Database
 from .ddns import DdnsService
+from .multicam import MultiCameraManager, SetupWizard
 from .recording import Recorder
 from .retention import RetentionService
+from .scheduler import ActionRuleEngine, ScheduleManager
 from .security import SecurityService
 from .settings_store import SettingsStore
 from .streaming import LiveHub
@@ -32,14 +36,19 @@ class AppServices:
     security: SecurityService
     audio: AudioManager
     recorder: Recorder
-    camera: CameraManager
-    camera_secondary: Optional[CameraManager]
+    multi_cam: MultiCameraManager
     retention: RetentionService
     hub: LiveHub
     alerts: AlertService
     ddns: DdnsService
     system: SystemMonitor
     updates: UpdateService
+    scheduler: ScheduleManager
+    rules_engine: ActionRuleEngine
+    cloud_backup: CloudBackupManager
+    webhook_manager: WebhookManager
+    wizard: Optional[SetupWizard]
+    ai_detection: AIDetectionManager
     frontend_dir: Path
     version: str = __version__
     started_at: float = field(default_factory=time.time)
@@ -51,18 +60,5 @@ class AppServices:
         return max(0.0, time.monotonic() - self.started_mono)
 
     def camera_statuses(self) -> list[dict]:
-        """Return the primary feed plus the optional secondary feed."""
-
-        primary = self.camera.status()
-        primary["enabled"] = True
-        statuses = [primary]
-        secondary = self.camera_secondary
-        if secondary is not None:
-            status = secondary.status()
-            enabled = bool(self.settings.get().secondary_camera.enabled)
-            status["enabled"] = enabled
-            if not enabled:
-                status["online"] = False
-                status["error"] = "Secondary camera is disabled"
-            statuses.append(status)
-        return statuses
+        """Return status for all cameras."""
+        return self.multi_cam.get_all_status()

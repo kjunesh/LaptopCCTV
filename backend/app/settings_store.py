@@ -2,6 +2,8 @@
 
 Startup-only values (host, port, TLS certificates) live in config/config.json;
 everything an administrator can change while the service is running lives here.
+
+v3: Multi-camera support with camera dict, groups, profiles, schedules, rules.
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ import json
 import logging
 import re
 import threading
+import uuid
 from typing import Any, Callable, Literal, Optional
 from urllib.parse import urlparse
 
@@ -30,18 +33,26 @@ SECRET_PATHS = (
     "alerts.smtp_password",
     "ddns.token",
     "ddns.password",
+    "backup.config",
+    "webhooks.secret",
 )
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
-class CameraSettings(BaseModel):
+class CameraV3Settings(BaseModel):
+    """Per-camera settings for v3 multi-camera support."""
     model_config = ConfigDict(extra="forbid")
 
-    name: str = "RudraCam"
+    id: str = Field(default_factory=lambda: str(uuid.uuid4())[:8])
+    name: str = "Camera"
+    type: Literal["local", "ip", "virtual"] = "local"
     source: str = "0"
-    backend: Literal["auto", "dshow", "msmf", "any"] = "auto"
-    auto_fallback: bool = True
+    backend: Literal["auto", "dshow", "msmf", "any", "rtsp", "http", "onvif"] = "auto"
+    enabled: bool = True
+    group_id: Optional[str] = None
+    profile_id: Optional[str] = None
+
     width: int = Field(1280, ge=320, le=3840)
     height: int = Field(720, ge=240, le=2160)
     fps: int = Field(15, ge=1, le=60)
@@ -53,6 +64,24 @@ class CameraSettings(BaseModel):
     low_stream_quality: int = Field(55, ge=30, le=90)
     snapshot_quality: int = Field(90, ge=50, le=95)
     brightness: int = Field(100, ge=50, le=200)
+
+    auto_fallback: bool = True
+
+    onvif_config: Optional[dict] = None
+    ptz_presets: list[dict] = Field(default_factory=list)
+
+    audio_enabled: bool = False
+    audio_device: str = ""
+    audio_gain_db: float = Field(0, ge=-20, le=20)
+
+    recording_enabled: bool = True
+    motion_enabled: bool = True
+    ai_detection_enabled: bool = False
+    ai_model: str = "yolov8n"
+    detection_zones: list[dict] = Field(default_factory=list)
+    privacy_zones: list[dict] = Field(default_factory=list)
+
+    metadata: dict = Field(default_factory=dict)
 
     @field_validator("name")
     @classmethod
@@ -79,29 +108,54 @@ class CameraSettings(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def _limits(self) -> "CameraSettings":
+    def _limits(self) -> "CameraV3Settings":
         self.stream_fps = min(self.stream_fps, self.fps)
         self.low_stream_fps = min(self.low_stream_fps, self.stream_fps)
         self.low_stream_width = min(self.low_stream_width, self.width)
         return self
 
 
-class SecondaryCameraSettings(CameraSettings):
-    """Optional second camera used for live view only.
+# Alias for backward compatibility with camera code
+CameraSettings = CameraV3Settings
 
-    Recording, motion events, alerts and audio stay attached to the primary
-    camera so existing behaviour is unchanged.
-    """
 
-    enabled: bool = False
-    name: str = "Laptop Webcam"
-    source: str = "1"
-    fps: int = 10
-    stream_fps: int = 8
-    jpeg_quality: int = 65
-    low_stream_width: int = 640
-    low_stream_fps: int = 4
-    low_stream_quality: int = 50
+class CameraProfileSettings(BaseModel):
+    """Camera profile (Day, Night, Low Bandwidth, etc.)."""
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(default_factory=lambda: str(uuid.uuid4())[:8])
+    name: str = "Profile"
+    width: int = Field(1920, ge=320, le=3840)
+    height: int = Field(1080, ge=240, le=2160)
+    fps: int = Field(15, ge=1, le=60)
+    stream_fps: int = Field(10, ge=1, le=30)
+    jpeg_quality: int = Field(70, ge=40, le=95)
+    low_stream_width: int = Field(640, ge=320, le=1280)
+    low_stream_fps: int = Field(5, ge=1, le=15)
+    low_stream_quality: int = Field(55, ge=30, le=90)
+    brightness: int = Field(100, ge=50, le=200)
+
+    @field_validator("width", "height", "low_stream_width")
+    @classmethod
+    def _even(cls, value: int) -> int:
+        return value - (value % 2)
+
+    @model_validator(mode="after")
+    def _limits(self) -> "CameraProfileSettings":
+        self.stream_fps = min(self.stream_fps, self.fps)
+        self.low_stream_fps = min(self.low_stream_fps, self.stream_fps)
+        self.low_stream_width = min(self.low_stream_width, self.width)
+        return self
+
+
+class CameraGroupSettings(BaseModel):
+    """Camera group (Indoor, Outdoor, Perimeter)."""
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(default_factory=lambda: str(uuid.uuid4())[:8])
+    name: str = "Group"
+    description: str = ""
+    camera_ids: list[str] = Field(default_factory=list)
 
 
 class AudioSettings(BaseModel):
@@ -157,8 +211,6 @@ class MotionSettings(BaseModel):
 
     @property
     def pixel_threshold(self) -> int:
-        """Higher sensitivity means a lower per-pixel difference threshold."""
-
         return int(max(5, min(80, round(50 - (self.sensitivity * 0.5)))))
 
 
@@ -281,11 +333,116 @@ class SystemSettings(BaseModel):
         return value
 
 
+class ScheduleSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(default_factory=lambda: str(uuid.uuid4())[:8])
+    name: str = "Schedule"
+    camera_ids: list[str] = Field(default_factory=list)
+    type: Literal["recording", "motion", "profile", "privacy"] = "recording"
+    cron_expression: str = "0 22 * * 1-5"
+    config: dict = Field(default_factory=dict)
+    timezone: str = "UTC"
+    enabled: bool = True
+
+
+class ActionRuleSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(default_factory=lambda: str(uuid.uuid4())[:8])
+    name: str = "Rule"
+    trigger_type: Literal["motion", "ai_detection", "audio", "schedule", "camera_offline"] = "motion"
+    trigger_config: dict = Field(default_factory=dict)
+    actions: list[dict] = Field(default_factory=list)
+    cooldown_seconds: int = Field(60, ge=1, le=86400)
+    enabled: bool = True
+
+
+class CloudBackupSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(default_factory=lambda: str(uuid.uuid4())[:8])
+    type: Literal["s3", "ftp", "webdav"] = "s3"
+    config: dict = Field(default_factory=dict)
+    schedule_cron: str = "0 3 * * *"
+    filters: dict = Field(default_factory=dict)
+    bandwidth_limit_kbps: Optional[int] = None
+    enabled: bool = False
+    last_run: Optional[str] = None
+    last_status: Optional[str] = None
+
+
+class WebhookSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(default_factory=lambda: str(uuid.uuid4())[:8])
+    name: str = "Webhook"
+    url: str = ""
+    events: list[str] = Field(default_factory=list)
+    secret: str = ""
+    retry_policy: dict = Field(default_factory=dict)
+    enabled: bool = True
+
+
+# v2 stored a single ``camera`` plus an optional ``secondary_camera``. v3 stores
+# a ``cameras`` map keyed by camera id. Keeping the migration here means old
+# settings.json/database rows keep working after an in-place upgrade.
+_LEGACY_CAMERA_DEFAULTS = {
+    "camera": ("primary", "RudraCam", True),
+    "secondary_camera": ("secondary", "Laptop Webcam", False),
+}
+
+
+def _migrate_legacy_cameras(data: dict[str, Any]) -> dict[str, Any]:
+    """Fold v2 ``camera`` / ``secondary_camera`` keys into the v3 map."""
+
+    migrated = dict(data)
+    cameras = migrated.get("cameras")
+    cameras = dict(cameras) if isinstance(cameras, dict) else {}
+    legacy_present = any(key in migrated for key in _LEGACY_CAMERA_DEFAULTS)
+    if legacy_present:
+        # v2 always had both a primary and a secondary camera object, so seed
+        # them before applying the legacy values to keep validation equivalent.
+        cameras.setdefault(
+            "primary",
+            {"id": "primary", "name": "RudraCam", "source": "0", "enabled": True},
+        )
+        cameras.setdefault(
+            "secondary",
+            {
+                "id": "secondary",
+                "name": "Laptop Webcam",
+                "source": "1",
+                "enabled": False,
+                "fps": 10,
+                "stream_fps": 8,
+                "jpeg_quality": 65,
+                "low_stream_width": 640,
+                "low_stream_fps": 4,
+                "low_stream_quality": 50,
+            },
+        )
+    for legacy_key, (cam_id, default_name, default_enabled) in _LEGACY_CAMERA_DEFAULTS.items():
+        legacy = migrated.pop(legacy_key, None)
+        if not isinstance(legacy, dict):
+            continue
+        merged = dict(cameras.get(cam_id) or {})
+        merged.update(legacy)
+        merged.setdefault("id", cam_id)
+        merged.setdefault("name", default_name)
+        merged.setdefault("type", "local")
+        merged.setdefault("enabled", default_enabled)
+        cameras[cam_id] = merged
+    migrated["cameras"] = cameras
+    return migrated
+
+
 class RuntimeSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    camera: CameraSettings = Field(default_factory=CameraSettings)
-    secondary_camera: SecondaryCameraSettings = Field(default_factory=SecondaryCameraSettings)
+    cameras: dict[str, CameraV3Settings] = Field(default_factory=dict)
+    profiles: dict[str, CameraProfileSettings] = Field(default_factory=dict)
+    groups: dict[str, CameraGroupSettings] = Field(default_factory=dict)
     audio: AudioSettings = Field(default_factory=AudioSettings)
     recording: RecordingSettings = Field(default_factory=RecordingSettings)
     motion: MotionSettings = Field(default_factory=MotionSettings)
@@ -293,19 +450,83 @@ class RuntimeSettings(BaseModel):
     alerts: AlertSettings = Field(default_factory=AlertSettings)
     ddns: DdnsSettings = Field(default_factory=DdnsSettings)
     system: SystemSettings = Field(default_factory=SystemSettings)
+    schedules: dict[str, ScheduleSettings] = Field(default_factory=dict)
+    rules: dict[str, ActionRuleSettings] = Field(default_factory=dict)
+    backup: dict[str, CloudBackupSettings] = Field(default_factory=dict)
+    webhooks: dict[str, WebhookSettings] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_legacy_cameras(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            return _migrate_legacy_cameras(data)
+        return data
 
     @model_validator(mode="after")
-    def _distinct_cameras(self) -> "RuntimeSettings":
-        if (
-            self.secondary_camera.enabled
-            and self.secondary_camera.source.strip() == self.camera.source.strip()
-        ):
-            raise ValueError("Primary and secondary cameras must use different sources")
+    def _validate_camera_sources(self) -> "RuntimeSettings":
+        sources = set()
+        for cam in self.cameras.values():
+            if cam.enabled:
+                key = (cam.type, cam.source)
+                if key in sources:
+                    raise ValueError(f"Duplicate camera source: {cam.type}:{cam.source}")
+                sources.add(key)
         return self
+
+    # --- v2 compatibility views -------------------------------------------------
+    # The current settings UI still posts ``camera.*`` / ``secondary_camera.*``
+    # fields; these views keep that page working against the v3 camera map.
+    @property
+    def camera(self) -> CameraV3Settings:
+        if "primary" in self.cameras:
+            return self.cameras["primary"]
+        if self.cameras:
+            return next(iter(self.cameras.values()))
+        return CameraV3Settings(id="primary", name="RudraCam", source="0")
+
+    @property
+    def secondary_camera(self) -> CameraV3Settings:
+        if "secondary" in self.cameras:
+            return self.cameras["secondary"]
+        return CameraV3Settings(
+            id="secondary",
+            name="Laptop Webcam",
+            source="1",
+            enabled=False,
+            fps=10,
+            stream_fps=8,
+            jpeg_quality=65,
+            low_stream_width=640,
+            low_stream_fps=4,
+            low_stream_quality=50,
+        )
 
 
 def default_settings() -> RuntimeSettings:
-    return RuntimeSettings()
+    defaults = RuntimeSettings(
+        cameras={
+            "primary": CameraV3Settings(id="primary", name="RudraCam", source="0", enabled=True),
+            "secondary": CameraV3Settings(
+                id="secondary",
+                name="Laptop Webcam",
+                source="1",
+                enabled=False,
+                fps=10,
+                stream_fps=8,
+                jpeg_quality=65,
+                low_stream_width=640,
+                low_stream_fps=4,
+                low_stream_quality=50,
+            ),
+        }
+    )
+    defaults.profiles = {
+        "day": CameraProfileSettings(id="day", name="Daytime", width=1920, height=1080, fps=15, stream_fps=10, jpeg_quality=70, low_stream_width=640, low_stream_fps=5, low_stream_quality=55),
+        "night": CameraProfileSettings(id="night", name="Night Vision", width=1280, height=720, fps=10, stream_fps=8, jpeg_quality=60, low_stream_width=640, low_stream_fps=4, low_stream_quality=50),
+        "low_bandwidth": CameraProfileSettings(id="low_bandwidth", name="Low Bandwidth", width=640, height=480, fps=5, stream_fps=3, jpeg_quality=40, low_stream_width=320, low_stream_fps=2, low_stream_quality=30),
+        "high_quality": CameraProfileSettings(id="high_quality", name="High Quality", width=2560, height=1440, fps=30, stream_fps=15, jpeg_quality=85, low_stream_width=1280, low_stream_fps=8, low_stream_quality=70),
+    }
+    return defaults
 
 
 def _deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
@@ -372,7 +593,14 @@ class SettingsStore:
                 row.value = defaults.model_dump_json()
                 row.updated_at = utcnow()
                 return defaults
-        merged = _merge_known(default_settings().model_dump(), stored if isinstance(stored, dict) else {})
+        stored = _migrate_legacy_cameras(stored if isinstance(stored, dict) else {})
+        merged = _merge_known(default_settings().model_dump(), stored)
+        # These are id-keyed maps; keep entries that are not in the defaults
+        # (for example cameras added through the v3 API).
+        for map_key in ("cameras", "profiles", "groups", "schedules", "rules", "backup", "webhooks"):
+            value = stored.get(map_key)
+            if isinstance(value, dict):
+                merged[map_key] = copy.deepcopy(value)
         try:
             return RuntimeSettings.model_validate(merged)
         except ValidationError as exc:
@@ -386,6 +614,12 @@ class SettingsStore:
     def public_dict(self) -> dict[str, Any]:
         with self._lock:
             data = self._settings.model_dump()
+            # Keep the v2 settings page working until it is migrated to the
+            # v3 camera map.
+            data["camera"] = copy.deepcopy(data.get("cameras", {}).get("primary", {}))
+            data["secondary_camera"] = copy.deepcopy(
+                data.get("cameras", {}).get("secondary", {})
+            )
         secret_status: dict[str, bool] = {}
         for path in SECRET_PATHS:
             value = _get_path(data, path)

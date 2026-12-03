@@ -17,9 +17,10 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.templating import Jinja2Templates
 
 from . import __app_name__, __version__
+from .ai_detection import AIDetectionManager, download_yolo_model
 from .alerts import AlertService
 from .audio import AudioManager
-from .camera import CameraManager
+from .cloud import CloudBackupManager, WebhookManager
 from .config import (
     AppPaths,
     ConfigError,
@@ -29,11 +30,13 @@ from .config import (
 )
 from .database import Database
 from .ddns import DdnsService
+from .multicam import MultiCameraManager, SetupWizard
 from .recording import Recorder
 from .retention import RetentionService
-from .routers import auth, events, logs, pages, recordings, settings as settings_api, system, users
+from .routers import auth, events, logs, pages, recordings, settings as settings_api, system, users, v3
+from .scheduler import ActionRuleEngine, ScheduleManager
 from .security import SecurityService, security_headers
-from .settings_store import SettingsStore
+from .settings_store import SettingsStore, default_settings
 from .state import AppServices
 from .streaming import LiveHub, router as streaming_router
 from .system import SystemMonitor
@@ -120,6 +123,9 @@ def create_app(
         system_monitor = SystemMonitor(startup, paths)
         alerts = AlertService(db, paths, startup, settings)
         audio = AudioManager(settings.get().audio)
+
+        # Initialize MultiCameraManager (v3 multi-camera support)
+        multi_cam = MultiCameraManager(settings, paths, alerts, hub=None)
         recorder = Recorder(
             db,
             paths,
@@ -127,18 +133,27 @@ def create_app(
             audio,
             on_motion_alert=alerts.handle_motion,
         )
-        camera = CameraManager(settings.get().camera, settings.get().motion)
-        camera_secondary = CameraManager(
-            settings.get().secondary_camera,
-            settings.get().motion,
-            camera_id="secondary",
-            camera_index=1,
-        )
         retention = RetentionService(db, paths, settings)
         hub = LiveHub()
         hub.bind(loop)
+        multi_cam.set_hub(hub)
         ddns = DdnsService(settings, system_monitor)
         updates = UpdateService(settings)
+
+        # Initialize v3 services
+        ai_detection = AIDetectionManager(str(paths.data_dir / "models"))
+        scheduler = ScheduleManager(multi_cam)
+        rules_engine = ActionRuleEngine(multi_cam, settings)
+        cloud_backup = CloudBackupManager(paths.data_dir, multi_cam)
+        webhook_manager = WebhookManager()
+        wizard = SetupWizard(multi_cam, settings, security) if not security.has_users() else None
+
+        # Load v3 settings into services
+        runtime = settings.get()
+        scheduler.load_schedules(runtime.schedules)
+        rules_engine.load_rules(runtime.rules)
+        cloud_backup.load_backups(runtime.backup)
+        webhook_manager.load_webhooks(runtime.webhooks)
 
         services = AppServices(
             startup=startup,
@@ -148,62 +163,86 @@ def create_app(
             security=security,
             audio=audio,
             recorder=recorder,
-            camera=camera,
-            camera_secondary=camera_secondary,
+            multi_cam=multi_cam,
             retention=retention,
             hub=hub,
             alerts=alerts,
             ddns=ddns,
             system=system_monitor,
             updates=updates,
+            scheduler=scheduler,
+            rules_engine=rules_engine,
+            cloud_backup=cloud_backup,
+            webhook_manager=webhook_manager,
+            wizard=wizard,
+            ai_detection=ai_detection,
             frontend_dir=frontend,
         )
         app.state.services = services
 
         def on_settings_changed(new_settings) -> None:  # type: ignore[no-untyped-def]
             try:
-                camera.reconfigure(new_settings.camera, new_settings.motion)
-                secondary = new_settings.secondary_camera
-                camera_secondary.reconfigure(secondary, new_settings.motion)
-                if secondary.enabled:
-                    if not camera_secondary.running:
-                        camera_secondary.start()
-                elif camera_secondary.running:
-                    camera_secondary.stop()
+                multi_cam.reconfigure_all(new_settings.cameras)
                 recorder.configure(new_settings)
                 audio.configure(new_settings.audio)
                 ddns.reconfigure()
-                LOG.info("Applied settings to cameras, recorder, audio and DDNS")
+
+                # Update v3 services
+                scheduler.load_schedules(new_settings.schedules)
+                rules_engine.load_rules(new_settings.rules)
+                cloud_backup.load_backups(new_settings.backup)
+                webhook_manager.load_webhooks(new_settings.webhooks)
+
+                LOG.info("Applied settings to cameras, recorder, audio, DDNS, scheduler, rules, backup, webhooks")
             except Exception:
                 LOG.exception("Failed to apply runtime settings")
 
         settings.subscribe(on_settings_changed)
 
-        camera.attach(recorder, hub.publish_video)
-        camera_secondary.attach(None, hub.publish_video)
+        # Attach cameras to recorder and hub
+        multi_cam.attach(recorder, hub.publish_video)
+
         audio.set_publisher(hub.publish_audio)
 
         try:
             recorder.start()
             retention.start()
             audio.configure(settings.get().audio)
-            camera.start()
-            if settings.get().secondary_camera.enabled:
-                camera_secondary.start()
+            multi_cam.start_all()
             ddns.start()
             system_monitor.public_ip_info(refresh=True)
+            scheduler.start()
+            cloud_backup.start()
+            webhook_manager.start()
+
+            # Download the default AI model only when ONNX Runtime is present.
+            if ai_detection.is_available():
+                try:
+                    if download_yolo_model("yolov8n", str(paths.data_dir / "models")):
+                        ai_detection.load_model("yolov8n", "yolov8n.onnx")
+                except Exception:
+                    LOG.info("AI detection model unavailable", exc_info=True)
+            else:
+                LOG.info("AI detection disabled (onnxruntime not installed)")
+
         except Exception:
             LOG.exception("Failed during service startup")
             with suppress(Exception):
-                camera_secondary.stop()
-            with suppress(Exception):
-                camera.stop()
+                multi_cam.stop_all()
             with suppress(Exception):
                 recorder.stop()
             with suppress(Exception):
                 retention.stop()
             with suppress(Exception):
                 audio.stop()
+            with suppress(Exception):
+                scheduler.stop()
+            with suppress(Exception):
+                cloud_backup.stop()
+            with suppress(Exception):
+                webhook_manager.stop()
+            with suppress(Exception):
+                await asyncio.to_thread(ddns.stop)
             db.dispose()
             raise
 
@@ -228,11 +267,10 @@ def create_app(
             "on" if startup.tls.enabled else "off",
         )
         current = settings.get()
+        cam_count = len([c for c in current.cameras.values() if c.enabled])
         LOG.info(
-            "Primary camera source %r, secondary camera %s source %r, recording mode %r",
-            current.camera.source,
-            "enabled" if current.secondary_camera.enabled else "disabled",
-            current.secondary_camera.source,
+            "Active cameras: %d, recording mode %r",
+            cam_count,
             current.recording.mode,
         )
         try:
@@ -245,9 +283,13 @@ def create_app(
             with suppress(Exception):
                 await asyncio.to_thread(ddns.stop)
             with suppress(Exception):
-                await asyncio.to_thread(camera_secondary.stop)
+                await asyncio.to_thread(multi_cam.stop_all)
             with suppress(Exception):
-                await asyncio.to_thread(camera.stop)
+                await asyncio.to_thread(scheduler.stop)
+            with suppress(Exception):
+                await asyncio.to_thread(cloud_backup.stop)
+            with suppress(Exception):
+                await asyncio.to_thread(webhook_manager.stop)
             with suppress(Exception):
                 await asyncio.to_thread(retention.stop)
             with suppress(Exception):
@@ -313,6 +355,8 @@ def create_app(
     app.include_router(logs.router)
     app.include_router(system.router)
     app.include_router(streaming_router)
+    app.include_router(v3.router)
+    app.include_router(v3.wizard_router)
 
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon(request: Request):

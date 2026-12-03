@@ -184,9 +184,13 @@ def system_page(request: Request):
 @router.get("/healthz", include_in_schema=False)
 def healthz(request: Request) -> dict[str, Any]:
     services = _services(request)
+    cameras = services.camera_statuses()
+    cam_online = any(
+        status.get("online") for status in cameras if status.get("enabled", True)
+    )
     return {
         "status": "ok",
         "version": services.version,
         "uptime_s": int(services.uptime_seconds),
-        "camera_online": bool(services.camera.status().get("online")),
+        "camera_online": cam_online,
     }

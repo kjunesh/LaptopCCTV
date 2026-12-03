@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="theme-color" content="#000052">
+  <title>Lycandrone Server v3 - Setup Wizard</title>
+  <link rel="icon" href="/static/img/favicon.ico" sizes="any">
+  <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/img/favicon.png">
+  <link rel="stylesheet" href="/static/vendor/bootstrap/bootstrap.min.css">
+  <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="/static/css/app.css?v={{ version }}">
+  <style>
+    .wizard-step { display: none; }
+    .wizard-step.active { display: block; animation: fadeIn 0.3s ease; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    .progress-steps { --step-count: 11; }
+    .progress-steps .step-item { flex: 1; text-align: center; position: relative; }
+    .progress-steps .step-item::before {
+      content: ''; position: absolute; top: 1.25rem; left: 0; right: 0; height: 2px;
+      background: var(--border); z-index: 0;
+    }
+    .progress-steps .step-item:first-child::before { left: 50%; }
+    .progress-steps .step-item:last-child::before { right: 50%; }
+    .progress-steps .step-circle {
+      width: 2.5rem; height: 2.5rem; border-radius: 50%; background: var(--secondary);
+      border: 3px solid var(--background); display: inline-flex; align-items: center; justify-content: center;
+      font-weight: 600; color: var(--secondary-foreground); position: relative; z-index: 1;
+      transition: all 0.3s ease;
+    }
+    .progress-steps .step-item.completed .step-circle { background: var(--success); color: var(--success-foreground); }
+    .progress-steps .step-item.active .step-circle { background: var(--primary); color: var(--primary-foreground); box-shadow: 0 0 0 4px var(--primary-foreground); }
+    .progress-steps .step-label { font-size: 0.7rem; margin-top: 0.5rem; color: var(--muted-foreground); white-space: nowrap; }
+    .progress-steps .step-item.completed .step-label,
+    .progress-steps .step-item.active .step-label { color: var(--foreground); font-weight: 500; }
+    .camera-card { border: 2px solid var(--border); border-radius: var(--radius); transition: all 0.2s; }
+    .camera-card.selected { border-color: var(--primary); background: var(--primary-foreground); }
+    .camera-card:hover { border-color: var(--primary); }
+    .zone-canvas { cursor: crosshair; touch-action: none; }
+    .password-meter .meter-track { height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
+    .password-meter .meter-track span { display: block; height: 100%; width: 0%; transition: width 0.3s, background 0.3s; }
+    .password-meter.weak .meter-track span { width: 25%; background: var(--destructive); }
+    .password-meter.fair .meter-track span { width: 50%; background: var(--warning); }
+    .password-meter.good .meter-track span { width: 75%; background: var(--info); }
+    .password-meter.strong .meter-track span { width: 100%; background: var(--success); }
+    .auth-page { min-height: 100vh; }
+    .wizard-card { max-width: 900px; }
+    @media (max-width: 767.98px) {
+      .progress-steps .step-label { font-size: 0.6rem; }
+      .progress-steps .step-circle { width: 2rem; height: 2rem; }
+    }
+  </style>
+</head>
+<body class="auth-page" data-token-path="{{ token_path }}" data-data-dir="{{ data_dir }}">
+  <div class="auth-backdrop" aria-hidden="true">
+    <div class="auth-grid"></div>
+    <div class="auth-glow auth-glow-a"></div>
+    <div class="auth-glow auth-glow-b"></div>
+  </div>
+
+  <main class="auth-shell auth-shell-setup">
+    <section class="auth-brand d-none d-lg-flex">
+      <div class="brand-lockup">
+        <img src="/static/img/logo-mark.png" width="64" height="64" alt="" class="brand-logo-lg">
+        <div>
+          <div class="brand-eyebrow">FIRST-RUN SETUP WIZARD</div>
+          <h1>Welcome to<br><span>Lycandrone v3</span></h1>
+        </div>
+      </div>
+      <p class="auth-tagline">Configure your multi-camera surveillance system in a few steps.</p>
+      <div class="progress-steps d-flex gap-3 gap-md-0 flex-wrap justify-content-center mt-4" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="progressBar" aria-valuenow="0">
+        <div class="step-item" data-step="1"><div class="step-circle">1</div><div class="step-label">Welcome</div></div>
+        <div class="step-item" data-step="2"><div class="step-circle">2</div><div class="step-label">Admin Account</div></div>
+        <div class="step-item" data-step="3"><div class="step-circle">3</div><div class="step-label">Network &amp; HTTPS</div></div>
+        <div class="step-item" data-step="4"><div class="step-circle">4</div><div class="step-label">Camera Discovery</div></div>
+        <div class="step-item" data-step="5"><div class="step-circle">5</div><div class="step-label">Camera Config</div></div>
+        <div class="step-item" data-step="6"><div class="step-circle">6</div><div class="step-label">Audio Setup</div></div>
+        <div class="step-item" data-step="7"><div class="step-circle">7</div><div class="step-label">Recording &amp; Storage</div></div>
+        <div class="step-item" data-step="8"><div class="step-circle">8</div><div class="step-label">Motion &amp; AI</div></div>
+        <div class="step-item" data-step="9"><div class="step-circle">9</div><div class="step-label">Alerts</div></div>
+        <div class="step-item" data-step="10"><div class="step-circle">10</div><div class="step-label">Cloud Backup</div></div>
+        <div class="step-item" data-step="11"><div class="step-circle">11</div><div class="step-label">Summary</div></div>
+      </div>
+      <div class="auth-footnote mt-3">
+        <span class="status-dot status-dot-ok"></span>
+        <span>Your data stays on this machine — no cloud required</span>
+      </div>
+    </section>
+
+    <section class="auth-card-wrap">
+      <div class="auth-card auth-card-wide wizard-card">
+        <div class="auth-card-head">
+          <div class="auth-mobile-brand d-lg-none">
+            <img src="/static/img/logo-mark.png" width="38" height="38" alt="">
+            <span>Lycandrone v3</span>
+          </div>
+          <h2 id="stepTitle">Welcome to Lycandrone v3</h2>
+          <p id="stepDescription" class="text-muted">Configure your multi-camera surveillance system step by step.</p>
+        </div>
+
+        <div id="wizardAlert" class="alert alert-danger py-2 d-none mx-3 mt-3" role="alert"></div>
+
+        <div class="mx-3">
+          <!-- Step 1: Welcome -->
+          <div class="wizard-step active" id="step1">
+            <div class="text-center py-4">
+              <i class="bi bi-shield-check display-1 text-success mb-3"></i>
+              <h4>Welcome to Lycandrone Server v3</h4>
+              <p class="text-muted mb-4">This wizard will guide you through setting up your multi-camera surveillance system.</p>
+              <ul class="list-unstyled text-start mx-auto" style="max-width: 400px;">
+                <li class="mb-2"><i class="bi bi-check-circle text-success me-2"></i>Multi-camera support (local, IP, ONVIF)</li>
+                <li class="mb-2"><i class="bi bi-check-circle text-success me-2"></i>AI-powered object detection (person, vehicle, animal)</li>
+                <li class="mb-2"><i class="bi bi-check-circle text-success me-2"></i>Scheduling & automation</li>
+                <li class="mb-2"><i class="bi bi-check-circle text-success me-2"></i>Cloud backup (S3, FTP, WebDAV)</li>
+                <li class="mb-2"><i class="bi bi-check-circle text-success me-2"></i>Webhooks & integrations</li>
+                <li class="mb-2"><i class="bi bi-check-circle text-success me-2"></i>Privacy zones & GDPR compliance</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Step 2: Admin Account -->
+          <div class="wizard-step" id="step2">
+            <div class="setup-token-box mb-4">
+              <div class="d-flex gap-3">
+                <div class="setup-token-icon"><i class="bi bi-key-fill"></i></div>
+                <div class="flex-grow-1">
+                  <strong>Setup token required</strong>
+                  <p class="mb-2">The installer creates a one-time token. Open this file and paste the token below.</p>
+                  <div class="token-path">
+                    <code id="tokenPath">{{ token_path }}</code>
+                    <button class="btn btn-sm btn-outline-secondary" type="button" id="copyTokenPath" title="Copy path"><i class="bi bi-copy"></i></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <form id="adminForm" class="vstack gap-3" novalidate>
+              <div>
+                <label for="token" class="form-label">Setup token</label>
+                <input class="form-control font-monospace" id="token" name="token" autocomplete="off" spellcheck="false" maxlength="200" required>
+              </div>
+              <div class="row g-3">
+                <div class="col-md-6">
+                  <label for="username" class="form-label">Administrator username</label>
+                  <input class="form-control" id="username" name="username" autocomplete="username" maxlength="64" required>
+                </div>
+                <div class="col-md-6">
+                  <label for="lanUrl" class="form-label">Dashboard address</label>
+                  <input class="form-control" id="lanUrl" value="{{ lan_url }}" readonly>
+                </div>
+              </div>
+              <div class="row g-3">
+                <div class="col-md-6">
+                  <label for="password" class="form-label">Password</label>
+                  <div class="input-group">
+                    <input class="form-control" id="password" name="password" type="password" autocomplete="new-password" maxlength="128" required>
+                    <button class="btn btn-outline-secondary" type="button" data-toggle-password="password" aria-label="Show password"><i class="bi bi-eye"></i></button>
+                  </div>
+                  <div class="form-text">At least 10 characters, including a letter and a number.</div>
+                </div>
+                <div class="col-md-6">
+                  <label for="confirm" class="form-label">Confirm password</label>
+                  <input class="form-control" id="confirm" name="confirm" type="password" autocomplete="new-password" maxlength="128" required>
+                </div>
+              </div>
+              <div class="password-meter" id="passwordMeter" aria-hidden="true">
+                <div class="meter-track"><span></span></div>
+                <span id="passwordMeterLabel">Password strength</span>
+              </div>
+            </form>
+          </div>
+
+          <!-- Step 3: Network & HTTPS -->
+          <div class="wizard-step" id="step3">
+            <form id="networkForm" class="vstack gap-3" novalidate>
+              <div class="row g-3">
+                <div class="col-md-6">
+                  <label for="host" class="form-label">Listen address</label>
+                  <select class="form-select" id="host" name="host">
+                    <option value="0.0.0.0">All interfaces (0.0.0.0)</option>
+                    <option value="127.0.0.1">Localhost only (127.0.0.1)</option>
+                  </select>
+                  <div class="form-text">Use 0.0.0.0 for LAN access, 127.0.0.1 for local only.</div>
+                </div>
+                <div class="col-md-6">
+                  <label for="port" class="form-label">Port</label>
+                  <input type="number" class="form-control" id="port" name="port" value="8080" min="1" max="65535" required>
+                </div>
+              </div>
+              <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" id="tls_enabled" name="tls_enabled">
+                <label class="form-check-label" for="tls_enabled">Enable HTTPS (SSL/TLS)</label>
+              </div>
+              <div id="tlsFields" class="vstack gap-3 d-none">
+                <div class="row g-3">
+                  <div class="col-md-6">
+                    <label for="certfile" class="form-label">Certificate file (.pem/.crt)</label>
+                    <input class="form-control" id="certfile" name="certfile">
+                  </div>
+                  <div class="col-md-6">
+                    <label for="keyfile" class="form-label">Private key file (.pem/.key)</label>
+                    <input class="form-control" id="keyfile" name="keyfile">
+                  </div>
+                </div>
+                <div class="form-text">Place certificate and key files in the data directory or provide full paths.</div>
+              </div>
+            </form>
+          </div>
+
+          <!-- Step 4: Camera Discovery -->
+          <div class="wizard-step" id="step4">
+            <div class="vstack gap-3">
+              <div class="d-flex gap-2 flex-wrap">
+                <button class="btn btn-outline-primary" type="button" id="btnDiscoverLocal"><i class="bi bi-camera-video me-1"></i>Discover Local Cameras</button>
+                <button class="btn btn-outline-primary" type="button" id="btnDiscoverOnvif"><i class="bi bi-wifi me-1"></i>Discover ONVIF Cameras</button>
+                <button class="btn btn-outline-secondary" type="button" id="btnAddManual"><i class="bi bi-plus me-1"></i>Add Manually</button>
+              </div>
+              <div id="discoveryStatus" class="text-muted small"></div>
+              <div id="discoveredCameras" class="row g-3"></div>
+              <div id="manualCameraForm" class="card d-none">
+                <div class="card-body">
+                  <h6>Add Camera Manually</h6>
+                  <div class="row g-3">
+                    <div class="col-md-6">
+                      <label class="form-label">Name</label>
+                      <input class="form-control" id="manual_name" placeholder="Front Door">
+                    </div>
+                    <div class="col-md-6">
+                      <label class="form-label">Type</label>
+                      <select class="form-select" id="manual_type">
+                        <option value="local">Local (USB/Built-in)</option>
+                        <option value="ip">IP Camera (RTSP/HTTP)</option>
+                        <option value="virtual">Virtual (Test)</option>
+                      </select>
+                    </div>
+                    <div class="col-md-6">
+                      <label class="form-label">Source</label>
+                      <input class="form-control" id="manual_source" placeholder="0 or rtsp://...">
+                    </div>
+                    <div class="col-md-6">
+                      <label class="form-label">Backend</label>
+                      <select class="form-select" id="manual_backend">
+                        <option value="auto">Auto</option>
+                        <option value="dshow">DirectShow</option>
+                        <option value="msmf">Media Foundation</option>
+                        <option value="rtsp">RTSP</option>
+                        <option value="http">HTTP/MJPEG</option>
+                        <option value="onvif">ONVIF</option>
+                      </select>
+                    </div>
+                  </div>
+                  <button class="btn btn-primary mt-2" id="btnAddManualCamera"><i class="bi bi-plus me-1"></i>Add Camera</button>
+                </div>
+              </div>
+              <div id="selectedCameras" class="mt-3">
+                <h6>Selected Cameras (<span id="cameraCount">0</span>)</h6>
+                <div id="selectedList" class="row g-2"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Step 5: Camera Configuration -->
+          <div class="wizard-step" id="step5">
+            <div id="cameraConfigContainer">
+              <p class="text-muted">Select a camera to configure its settings.</p>
+            </div>
+          </div>
+
+          <!-- Step 6: Audio Setup -->
+          <div class="wizard-step" id="step6">
+            <form id="audioForm" class="vstack gap-3" novalidate>
+              <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" id="audio_enabled" name="audio_enabled">
+                <label class="form-check-label" for="audio_enabled">Enable audio recording</label>
+              </div>
+              <div id="audioFields" class="vstack gap-3 d-none">
+                <div class="row g-3">
+                  <div class="col-md-6">
+                    <label for="audio_device" class="form-label">Audio input device</label>
+                    <select class="form-select" id="audio_device" name="audio_device">
+                      <option value="">Default system device</option>
+                    </select>
+                  </div>
+                  <div class="col-md-6">
+                    <label for="audio_gain" class="form-label">Gain (dB)</label>
+                    <input type="range" class="form-range" id="audio_gain" name="audio_gain" min="-20" max="20" value="0" step="1">
+                    <div class="text-center small" id="audioGainValue">0 dB</div>
+                  </div>
+                </div>
+                <div class="form-check form-switch">
+                  <input class="form-check-input" type="checkbox" id="audio_live" name="audio_live" checked>
+                  <label class="form-check-label" for="audio_live">Enable live audio streaming</label>
+                </div>
+              </div>
+            </form>
+          </div>
+
+          <!-- Step 7: Recording & Storage -->
+          <div class="wizard-step" id="step7">
+            <form id="recordingForm" class="vstack gap-3" novalidate>
+              <div class="row g-3">
+                <div class="col-md-6">
+                  <label for="rec_mode" class="form-label">Recording mode</label>
+                  <select class="form-select" id="rec_mode" name="rec_mode">
+                    <option value="motion">Motion triggered</option>
+                    <option value="continuous">Continuous</option>
+                    <option value="off">Disabled</option>
+                  </select>
+                </div>
+                <div class="col-md-6">
+                  <label for="rec_fps" class="form-label">Recording FPS</label>
+                  <input type="number" class="form-control" id="rec_fps" name="rec_fps" value="12" min="1" max="30">
+                </div>
+              </div>
+              <div class="row g-3">
+                <div class="col-md-6">
+                  <label for="segment_min" class="form-label">Segment length (minutes)</label>
+                  <input type="number" class="form-control" id="segment_min" name="segment_min" value="10" min="1" max="120">
+                </div>
+                <div class="col-md-6">
+                  <label for="retention_days" class="form-label">Retention (days)</label>
+                  <input type="number" class="form-control" id="retention_days" name="retention_days" value="14" min="1" max="3650">
+                </div>
+              </div>
+              <div class="row g-3">
+                <div class="col-md-6">
+                  <label for="event_retention" class="form-label">Event retention (days)</label>
+                  <input type="number" class="form-control" id="event_retention" name="event_retention" value="90" min="1" max="3650">
+                </div>
+                <div class="col-md-6">
+                  <label for="max_storage" class="form-label">Max storage (GB)</label>
+                  <input type="number" class="form-control" id="max_storage" name="max_storage" value="50" step="0.5" min="0.5" max="10000">
+                </div>
+              </div>
+              <div>
+                <label for="rec_dir" class="form-label">Recording directory (relative to data dir)</label>
+                <input class="form-control" id="rec_dir" name="rec_dir" placeholder="recordings">
+                <div class="form-text">Leave empty for default <code>recordings/</code></div>
+              </div>
+            </form>
+          </div>
+
+          <!-- Step 8: Motion & AI Detection -->
+          <div class="wizard-step" id="step8">
+            <form id="motionForm" class="vstack gap-3" novalidate>
+              <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" id="motion_enabled" name="motion_enabled" checked>
+                <label class="form-check-label" for="motion_enabled">Enable motion detection</label>
+              </div>
+              <div id="motionFields" class="vstack gap-3">
+                <div class="row g-3">
+                  <div class="col-md-6">
+                    <label for="motion_sensitivity" class="form-label">Sensitivity <span id="sensVal">50</span></label>
+                    <input type="range" class="form-range" id="motion_sensitivity" name="motion_sensitivity" min="1" max="100" value="50">
+                  </div>
+                  <div class="col-md-6">
+                    <label for="min_area" class="form-label">Min area (%) <span id="minAreaVal">0.6</span></label>
+                    <input type="range" class="form-range" id="min_area" name="min_area" min="0.05" max="25" step="0.05" value="0.6">
+                  </div>
+                </div>
+                <div class="row g-3">
+                  <div class="col-md-6">
+                    <label for="cooldown" class="form-label">Cooldown (seconds)</label>
+                    <input type="number" class="form-control" id="cooldown" name="cooldown" value="10" min="1" max="300">
+                  </div>
+                  <div class="col-md-6">
+                    <label for="post_roll" class="form-label">Post-roll (seconds)</label>
+                    <input type="number" class="form-control" id="post_roll" name="post_roll" value="5" min="1" max="60">
+                  </div>
+                </div>
+                <div class="form-check form-switch">
+                  <input class="form-check-input" type="checkbox" id="save_snapshots" name="save_snapshots" checked>
+                  <label class="form-check-label" for="save_snapshots">Save motion snapshots</label>
+                </div>
+              </div>
+              <hr>
+              <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" id="ai_enabled" name="ai_enabled">
+                <label class="form-check-label" for="ai_enabled">Enable AI object detection (requires onnxruntime)</label>
+              </div>
+              <div id="aiFields" class="vstack gap-3 d-none">
+                <div class="row g-3">
+                  <div class="col-md-6">
+                    <label for="ai_model" class="form-label">AI Model</label>
+                    <select class="form-select" id="ai_model" name="ai_model">
+                      <option value="yolov8n">YOLOv8 Nano (fastest)</option>
+                      <option value="yolov8s">YOLOv8 Small</option>
+                      <option value="yolov8m">YOLOv8 Medium</option>
+                      <option value="yolov8l">YOLOv8 Large</option>
+                      <option value="yolov8x">YOLOv8 Extra Large (most accurate)</option>
+                    </select>
+                  </div>
+                  <div class="col-md-6">
+                    <label for="ai_confidence" class="form-label">Confidence threshold</label>
+                    <input type="range" class="form-range" id="ai_confidence" name="ai_confidence" min="0.1" max="0.9" step="0.05" value="0.4">
+                    <div class="text-center small" id="aiConfVal">0.40</div>
+                  </div>
+                </div>
+                <div>
+                  <label class="form-label">Detection classes</label>
+                  <div class="d-flex gap-3 flex-wrap">
+                    <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="ai_classes" value="person" checked><label class="form-check-label">Person</label></div>
+                    <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="ai_classes" value="car"><label class="form-check-label">Car</label></div>
+                    <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="ai_classes" value="motorcycle"><label class="form-check-label">Motorcycle</label></div>
+                    <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="ai_classes" value="bus"><label class="form-check-label">Bus</label></div>
+                    <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="ai_classes" value="truck"><label class="form-check-label">Truck</label></div>
+                    <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="ai_classes" value="dog"><label class="form-check-label">Dog</label></div>
+                    <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="ai_classes" value="cat"><label class="form-check-label">Cat</label></div>
+                  </div>
+                </div>
+              </div>
+            </form>
+          </div>
+
+          <!-- Step 9: Alerts & Notifications -->
+          <div class="wizard-step" id="step9">
+            <form id="alertsForm" class="vstack gap-3" novalidate>
+              <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" id="telegram_enabled" name="telegram_enabled">
+                <label class="form-check-label" for="telegram_enabled">Telegram Bot</label>
+              </div>
+              <div id="telegramFields" class="vstack gap-3 d-none">
+                <div class="row g-3">
+                  <div class="col-md-6">
+                    <label for="telegram_token" class="form-label">Bot Token</label>
+                    <input class="form-control" id="telegram_token" name="telegram_token" type="password" autocomplete="off">
+                  </div>
+                  <div class="col-md-6">
+                    <label for="telegram_chat_id" class="form-label">Chat ID</label>
+                    <input class="form-control" id="telegram_chat_id" name="telegram_chat_id">
+                  </div>
+                </div>
+              </div>
+              <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" id="email_enabled" name="email_enabled">
+                <label class="form-check-label" for="email_enabled">Email (SMTP)</label>
+              </div>
+              <div id="emailFields" class="vstack gap-3 d-none">
+                <div class="row g-3">
+                  <div class="col-md-6">
+                    <label for="smtp_host" class="form-label">SMTP Host</label>
+                    <input class="form-control" id="smtp_host" name="smtp_host" placeholder="smtp.gmail.com">
+                  </div>
+                  <div class="col-md-6">
+                    <label for="smtp_port" class="form-label">Port</label>
+                    <input type="number" class="form-control" id="smtp_port" name="smtp_port" value="587" min="1" max="65535">
+                  </div>
+                </div>
+                <div class="row g-3">
+                  <div class="col-md-6">
+                    <label for="smtp_user" class="form-label">Username</label>
+                    <input class="form-control" id="smtp_user" name="smtp_user">
+                  </div>
+                  <div class="col-md-6">
+                    <label for="smtp_password" class="form-label">Password</label>
+                    <input class="form-control" id="smtp_password" name="smtp_password" type="password" autocomplete="off">
+                  </div>
+                </div>
+                <div class="row g-3">
+                  <div class="col-md-6">
+                    <label for="smtp_from" class="form-label">From address</label>
+                    <input class="form-control" id="smtp_from" name="smtp_from" placeholder="alerts@example.com">
+                  </div>
+                  <div class="col-md-6">
+                    <label for="smtp_to" class="form-label">To address(es)</label>
+                    <input class="form-control" id="smtp_to" name="smtp_to" placeholder="admin@example.com">
+                  </div>
+                </div>
+                <div class="form-check form-switch">
+                  <input class="form-check-input" type="checkbox" id="smtp_ssl" name="smtp_ssl">
+                  <label class="form-check-label" for="smtp_ssl">Use SSL (implicit TLS)</label>
+                </div>
+              </div>
+              <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" id="webhook_enabled" name="webhook_enabled">
+                <label class="form-check-label" for="webhook_enabled">Custom Webhook</label>
+              </div>
+              <div id="webhookFields" class="vstack gap-3 d-none">
+                <label for="webhook_url" class="form-label">Webhook URL</label>
+                <input class="form-control" id="webhook_url" name="webhook_url" placeholder="https://example.com/webhook">
+                <label for="webhook_secret" class="form-label">Secret (optional, for HMAC signature)</label>
+                <input class="form-control" id="webhook_secret" name="webhook_secret" type="password">
+              </div>
+              <div class="form-check form-switch">
+                <input class="form-check-input" type="checkbox" id="attach_snapshot" name="attach_snapshot" checked>
+                <label class="form-check-label" for="attach_snapshot">Attach snapshot to alerts</label>
+              </div>
+            </form>
+          </div>
+
+          <!-- Step 10: Cloud Backup -->
+          <div class="wizard-step" id="step10">
+            <form id="backupForm" class="vstack gap-3" novalidate>
+              <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" id="backup_enabled" name="backup_enabled">
+                <label class="form-check-label" for="backup_enabled">Enable cloud backup</label>
+              </div>
+              <div id="backupFields" class="vstack gap-3 d-none">
+                <div>
+                  <label for="backup_type" class="form-label">Backup type</label>
+                  <select class="form-select" id="backup_type" name="backup_type">
+                    <option value="s3">S3 Compatible (AWS S3, MinIO, Wasabi, etc.)</option>
+                    <option value="ftp">FTP / FTPS</option>
+                    <option value="webdav">WebDAV</option>
+                  </select>
+                </div>
+                <div id="s3Fields" class="vstack gap-3">
+                  <div class="row g-3">
+                    <div class="col-md-6"><label for="s3_endpoint" class="form-label">Endpoint URL</label><input class="form-control" id="s3_endpoint" name="s3_endpoint" placeholder="https://s3.amazonaws.com"></div>
+                    <div class="col-md-6"><label for="s3_region" class="form-label">Region</label><input class="form-control" id="s3_region" name="s3_region" placeholder="us-east-1"></div>
+                  </div>
+                  <div class="row g-3">
+                    <div class="col-md-6"><label for="s3_bucket" class="form-label">Bucket</label><input class="form-control" id="s3_bucket" name="s3_bucket" required></div>
+                    <div class="col-md-6"><label for="s3_prefix" class="form-label">Prefix</label><input class="form-control" id="s3_prefix" name="s3_prefix" value="lycandrone/"></div>
+                  </div>
+                  <div class="row g-3">
+                    <div class="col-md-6"><label for="s3_access_key" class="form-label">Access Key</label><input class="form-control" id="s3_access_key" name="s3_access_key"></div>
+                    <div class="col-md-6"><label for="s3_secret_key" class="form-label">Secret Key</label><input class="form-control" id="s3_secret_key" name="s3_secret_key" type="password"></div>
+                  </div>
+                </div>
+                <div id="ftpFields" class="vstack gap-3 d-none">
+                  <div class="row g-3">
+                    <div class="col-md-6"><label for="ftp_host" class="form-label">Host</label><input class="form-control" id="ftp_host" name="ftp_host"></div>
+                    <div class="col-md-6"><label for="ftp_port" class="form-label">Port</label><input type="number" class="form-control" id="ftp_port" name="ftp_port" value="21"></div>
+                  </div>
+                  <div class="row g-3">
+                    <div class="col-md-6"><label for="ftp_user" class="form-label">Username</label><input class="form-control" id="ftp_user" name="ftp_user"></div>
+                    <div class="col-md-6"><label for="ftp_pass" class="form-label">Password</label><input class="form-control" id="ftp_pass" name="ftp_pass" type="password"></div>
+                  </div>
+                  <div class="row g-3">
+                    <div class="col-md-6"><label for="ftp_remote" class="form-label">Remote directory</label><input class="form-control" id="ftp_remote" name="ftp_remote" value="/lycandrone"></div>
+                    <div class="col-md-6"><div class="form-check form-switch mt-4"><input class="form-check-input" type="checkbox" id="ftp_tls" name="ftp_tls"><label class="form-check-label" for="ftp_tls">Use FTPS (TLS)</label></div></div>
+                  </div>
+                </div>
+                <div id="webdavFields" class="vstack gap-3 d-none">
+                  <div class="row g-3">
+                    <div class="col-md-6"><label for="webdav_url" class="form-label">URL</label><input class="form-control" id="webdav_url" name="webdav_url" placeholder="https://nextcloud.example.com/remote.php/dav/files/user/"></div>
+                    <div class="col-md-6"><label for="webdav_remote" class="form-label">Remote path</label><input class="form-control" id="webdav_remote" name="webdav_remote" value="/lycandrone"></div>
+                  </div>
+                  <div class="row g-3">
+                    <div class="col-md-6"><label for="webdav_user" class="form-label">Username</label><input class="form-control" id="webdav_user" name="webdav_user"></div>
+                    <div class="col-md-6"><label for="webdav_pass" class="form-label">Password</label><input class="form-control" id="webdav_pass" name="webdav_pass" type="password"></div>
+                  </div>
+                </div>
+                <div class="row g-3">
+                  <div class="col-md-6">
+                    <label for="backup_schedule" class="form-label">Schedule (cron)</label>
+                    <input class="form-control" id="backup_schedule" name="backup_schedule" value="0 3 * * *" placeholder="0 3 * * * (daily at 3 AM)">
+                  </div>
+                  <div class="col-md-6">
+                    <label for="backup_bandwidth" class="form-label">Bandwidth limit (KB/s, 0 = unlimited)</label>
+                    <input type="number" class="form-control" id="backup_bandwidth" name="backup_bandwidth" value="0" min="0">
+                  </div>
+                </div>
+                <div class="form-check form-check-inline">
+                  <input class="form-check-input" type="checkbox" name="backup_events_only" id="backup_events_only" value="events_only">
+                  <label class="form-check-label" for="backup_events_only">Events only (skip continuous recordings)</label>
+                </div>
+                <div class="form-check form-check-inline">
+                  <input class="form-check-input" type="checkbox" name="backup_max_age" id="backup_max_age" value="max_age">
+                  <label class="form-check-label" for="backup_max_age">Max age (days)</label>
+                  <input type="number" class="form-control form-control-sm d-inline-block w-auto ms-2" name="backup_max_age_days" value="30" min="1">
+                </div>
+              </div>
+            </form>
+          </div>
+
+          <!-- Step 11: Summary & Apply -->
+          <div class="wizard-step" id="step11">
+            <div id="summaryContainer">
+              <p class="text-muted">Loading summary...</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="d-flex justify-content-between align-items-center mx-3 mb-3 mt-3">
+          <button class="btn btn-secondary" id="btnPrev" disabled><i class="bi bi-chevron-left me-1"></i> Previous</button>
+          <div class="text-muted small" id="stepIndicator">Step 1 of 11</div>
+          <button class="btn btn-primary" id="btnNext">Next <i class="bi bi-chevron-right ms-1"></i></button>
+        </div>
+        <div class="d-flex justify-content-end mx-3 mb-3 d-none" id="btnFinishWrap">
+          <button class="btn btn-success btn-lg" id="btnFinish"><i class="bi bi-check-circle me-1"></i> Apply & Start Server</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/vendor/bootstrap/bootstrap.bundle.min.js"></script>
+  <script src="/static/js/setup-wizard.js?v={{ version }}"></script>
+</body>
+</html>
