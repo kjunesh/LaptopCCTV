@@ -560,6 +560,89 @@ class MultiCameraManager:
     def get_profiles(self) -> list[CameraProfile]:
         return list(self._profiles.values())
 
+    def get_camera_info(self, cam_id: str) -> Optional[CameraInfo]:
+        with self._lock:
+            return self._camera_infos.get(cam_id)
+
+    def update_camera(self, cam_id: str, patch: dict[str, Any]) -> bool:
+        """Update camera settings and persist."""
+        cam = self.get_camera(cam_id)
+        if not cam:
+            return False
+
+        settings = cam.settings
+        for key, value in patch.items():
+            if hasattr(settings, key):
+                setattr(settings, key, value)
+
+        cam.reconfigure(settings)
+        self._persist_camera(cam_id, self._camera_infos[cam_id], settings)
+        return True
+
+    def add_group(self, group: CameraGroupSettings) -> str:
+        self._groups[group.id] = CameraGroup(
+            id=group.id, name=group.name, description=group.description, camera_ids=group.camera_ids
+        )
+        runtime = self._settings_store.get()
+        groups = {g.id: g.__dict__ for g in self._groups.values()}
+        self._settings_store.update({"groups": groups})
+        return group.id
+
+    def update_group(self, group_id: str, patch: dict[str, Any]) -> bool:
+        group = self._groups.get(group_id)
+        if not group:
+            return False
+        for key, value in patch.items():
+            if hasattr(group, key):
+                setattr(group, key, value)
+        runtime = self._settings_store.get()
+        groups = {g.id: g.__dict__ for g in self._groups.values()}
+        self._settings_store.update({"groups": groups})
+        return True
+
+    def delete_group(self, group_id: str) -> bool:
+        if group_id not in self._groups:
+            return False
+        del self._groups[group_id]
+        runtime = self._settings_store.get()
+        groups = {g.id: g.__dict__ for g in self._groups.values()}
+        self._settings_store.update({"groups": groups})
+        return True
+
+    def add_profile(self, profile: CameraProfileSettings) -> str:
+        self._profiles[profile.id] = CameraProfile(
+            id=profile.id, name=profile.name,
+            width=profile.width, height=profile.height, fps=profile.fps,
+            stream_fps=profile.stream_fps, jpeg_quality=profile.jpeg_quality,
+            low_stream_width=profile.low_stream_width, low_stream_fps=profile.low_stream_fps,
+            low_stream_quality=profile.low_stream_quality, brightness=profile.brightness
+        )
+        runtime = self._settings_store.get()
+        profiles = {p.id: p.__dict__ for p in self._profiles.values()}
+        self._settings_store.update({"profiles": profiles})
+        return profile.id
+
+    def update_profile(self, profile_id: str, patch: dict[str, Any]) -> bool:
+        profile = self._profiles.get(profile_id)
+        if not profile:
+            return False
+        for key, value in patch.items():
+            if hasattr(profile, key):
+                setattr(profile, key, value)
+        runtime = self._settings_store.get()
+        profiles = {p.id: p.__dict__ for p in self._profiles.values()}
+        self._settings_store.update({"profiles": profiles})
+        return True
+
+    def delete_profile(self, profile_id: str) -> bool:
+        if profile_id not in self._profiles:
+            return False
+        del self._profiles[profile_id]
+        runtime = self._settings_store.get()
+        profiles = {p.id: p.__dict__ for p in self._profiles.values()}
+        self._settings_store.update({"profiles": profiles})
+        return True
+
 
 class SetupWizard:
     """First-run multi-camera setup wizard."""

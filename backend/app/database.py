@@ -11,7 +11,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from .models import AuditLog, Base, User
+from .models import AuditLog, Base, User, Camera, CameraProfile, CameraGroup, Schedule, ActionRule, CloudBackup, Webhook
 
 LOG = logging.getLogger("laptopcctv.database")
 

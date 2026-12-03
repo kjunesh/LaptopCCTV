@@ -9,7 +9,7 @@
 ;   installer\build\vcredist\vc_redist.x64.exe
 
 #define MyAppName "Lycandrone Server"
-#define MyAppVersion "1.2.0"
+#define MyAppVersion "3.0.0"
 #define MyAppPublisher "Lycandrone"
 #define MyAppId "{{4E2F7C2A-6D3B-4C8E-9A51-7B2E9D4C1F30}"
 #define MyServiceName "LaptopCCTV"

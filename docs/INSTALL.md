@@ -3,7 +3,7 @@
 Lycandrone Server runs on Windows 10/11 (64-bit) with Python 3.12. There are
 two supported installation paths:
 
-1. **Installer (recommended for production):** `Lycandrone-Server-Setup-1.2.0.exe`
+1. **Installer (recommended for production):** `Lycandrone-Server-Setup-3.0.0.exe`
    installs the app, creates a virtual environment, registers the Windows
    service, opens the firewall and starts the setup wizard.
 2. **Manual / development:** clone or copy the project, create `.venv`, install
@@ -38,7 +38,7 @@ python -m venv .venv
 
 `-Bundle` downloads Python 3.12 and Windows wheels into `installer\build` and
 produces an installer that can install without internet access. The output is
-`dist\Lycandrone-Server-Setup-1.2.0.exe`.
+`dist\Lycandrone-Server-Setup-3.0.0.exe`.
 
 Without `-Bundle`, the installer expects Python 3.12 and internet access on the
 target machine. See [installer/README.md](../installer/README.md).
@@ -52,7 +52,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\build_installer.
 
 ## Interactive install
 
-1. Run `Lycandrone-Server-Setup-1.2.0.exe` as Administrator.
+1. Run `Lycandrone-Server-Setup-3.0.0.exe` as Administrator.
 2. Choose the install directory (default `C:\Program Files\Lycandrone`).
 3. Keep the **desktop shortcut** and **Windows Firewall** tasks selected.
 4. Wait for **Configuring Lycandrone Server**. The installer:
@@ -73,7 +73,7 @@ deleted after setup completes.
 ## Silent install
 
 ```bat
-Lycandrone-Server-Setup-1.2.0.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="desktopicon,firewall"
+Lycandrone-Server-Setup-3.0.0.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="desktopicon,firewall"
 ```
 
 The service is still installed and started. No browser or token dialog opens.

@@ -9,13 +9,7 @@ and a Windows service that starts at boot without a signed-in user.
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?logo=windows&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)
 
-> **Status:** Version 1.2.0. The application, dashboard, logo-themed UI,
-> recording pipeline, WebSocket A/V (including dual live cameras), camera
-> discovery, USB auto-fallback, online update checks, Windows service host and
-> installer sources are included. The camera pipeline was validated with the
-> built-in simulator, a real microphone and two physical cameras; validate
-> webcam access on your target laptop, especially when running as a Windows
-> service (see [Session 0](#known-limitations)).
+> **Status:** Version 3.0.0. Multi-camera support (local, IP/RTSP, ONVIF, virtual), camera groups/profiles, AI-powered detection (YOLO), scheduling/automation, cloud backup (S3/FTP/WebDAV), webhook integrations, and a first-run multi-camera setup wizard. The application, dashboard, logo-themed UI, recording pipeline, WebSocket A/V, camera discovery, USB auto-fallback, online update checks, Windows service host and installer sources are included. The camera pipeline was validated with the built-in simulator, a real microphone and two physical cameras; validate webcam access on your target laptop, especially when running as a Windows service (see [Session 0](#known-limitations)).
 
 ## Features
 
@@ -110,7 +104,7 @@ such as the integrated webcam while a USB camera remains primary.
 
 # Or build and run the installer:
 .\installer\build_installer.ps1 -Bundle
-dist\Lycandrone-Server-Setup-1.2.0.exe
+dist\Lycandrone-Server-Setup-3.0.0.exe
 ```
 
 If PowerShell blocks local scripts with *"running scripts is disabled on this
@@ -122,7 +116,7 @@ installer\build_installer.cmd -Bundle
 ```
 
 The offline build in `dist\` includes Python 3.12.10 and all runtime wheels.
-Verify it with `Get-FileHash dist\Lycandrone-Server-Setup-1.2.0.exe -Algorithm SHA256`;
+Verify it with `Get-FileHash dist\Lycandrone-Server-Setup-3.0.0.exe -Algorithm SHA256`;
 the checksum is recorded in `dist\SHA256SUMS.txt`.
 
 The installer places a new installation in `C:\Program Files\Lycandrone`, stores
@@ -135,7 +129,7 @@ folder and all existing data. See [docs/INSTALL.md](docs/INSTALL.md) and
 Silent install:
 
 ```bat
-Lycandrone-Server-Setup-1.2.0.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="desktopicon,firewall"
+Lycandrone-Server-Setup-3.0.0.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="desktopicon,firewall"
 ```
 
 ## First-run checklist
@@ -314,4 +308,4 @@ Interactive OpenAPI docs are disabled by default. Start with
 
 ## Version
 
-Lycandrone Server 1.2.0 · built for Windows 10/11 · Python 3.12.
+Lycandrone Server 3.0.0 · built for Windows 10/11 · Python 3.12.

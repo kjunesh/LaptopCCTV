@@ -1,6 +1,6 @@
 # Script to install Lycandrone Server on remote machine with admin privileges
 # Usage: .\install_remote.ps1 [-InstallerPath <path>] [-TargetMachine <name>] [-Credential <pscredential>]
-#   -InstallerPath: Path to the installer .exe (default: dist\Lycandrone-Server-Setup-1.2.0.exe relative to script)
+#   -InstallerPath: Path to the installer .exe (default: dist\Lycandrone-Server-Setup-3.0.0.exe relative to script)
 #   -TargetMachine: Target machine name for remote installation (uses Invoke-Command)
 #   -Credential: PSCredential for remote machine
 
@@ -18,7 +18,7 @@ Write-Host "Starting Lycandrone Server installation..."
 # Determine the installer path
 if (-not $InstallerPath) {
     $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
-    $InstallerPath = Join-Path $scriptDir "dist\Lycandrone-Server-Setup-1.2.0.exe"
+    $InstallerPath = Join-Path $scriptDir "dist\Lycandrone-Server-Setup-3.0.0.exe"
 }
 
 $InstallerPath = (Resolve-Path -LiteralPath $InstallerPath -ErrorAction SilentlyContinue).Path
@@ -35,7 +35,7 @@ Write-Host "SHA256: $($hash.Hash)"
 
 # Copy to a shared location if installing remotely
 if ($TargetMachine) {
-    $remotePath = "C:\Temp\Lycandrone-Server-Setup-1.2.0.exe"
+    $remotePath = "C:\Temp\Lycandrone-Server-Setup-3.0.0.exe"
     $session = $null
     try {
         if ($Credential) {

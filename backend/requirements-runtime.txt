@@ -19,3 +19,10 @@ qrcode>=7.4,<9
 cryptography>=42
 pywin32>=306; sys_platform == "win32"
 cv2-enumerate-cameras>=1.4,<2; sys_platform == "win32"
+
+# v3 features
+onnxruntime>=1.18,<2; sys_platform == "win32"
+apscheduler>=3.10,<4
+boto3>=1.34,<2
+wsdiscovery>=2.2,<3
+python-onvif>=0.5,<1

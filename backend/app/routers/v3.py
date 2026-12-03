@@ -82,7 +82,7 @@ async def get_camera(cam_id: str, services = Depends(get_services)):
     cam = services.multi_cam.get_camera(cam_id)
     if not cam:
         raise HTTPException(status_code=404, detail="Camera not found")
-    info = services.multi_cam._camera_infos.get(cam_id)
+    info = services.multi_cam.get_camera_info(cam_id)
     status = cam.status()
     return {
         "camera": info.__dict__ if info else {},
@@ -99,17 +99,8 @@ async def update_camera(
     user: User = Depends(get_current_user),
 ):
     """Update camera settings."""
-    cam = services.multi_cam.get_camera(cam_id)
-    if not cam:
+    if not services.multi_cam.update_camera(cam_id, patch):
         raise HTTPException(status_code=404, detail="Camera not found")
-
-    settings = cam.settings
-    for key, value in patch.items():
-        if hasattr(settings, key):
-            setattr(settings, key, value)
-
-    cam.reconfigure(settings)
-    services.multi_cam._persist_camera(cam_id, services.multi_cam._camera_infos[cam_id], settings)
     return {"ok": True}
 
 
@@ -201,9 +192,8 @@ async def create_group(
     user: User = Depends(get_current_user),
 ):
     """Create a camera group."""
-    services.multi_cam._groups[group.id] = group
-    services.settings.update({"groups": {g.id: g.__dict__ for g in services.multi_cam._groups.values()}})
-    return {"ok": True, "group_id": group.id}
+    group_id = services.multi_cam.add_group(group)
+    return {"ok": True, "group_id": group_id}
 
 
 @router.patch("/groups/{group_id}")
@@ -214,23 +204,16 @@ async def update_group(
     user: User = Depends(get_current_user),
 ):
     """Update a camera group."""
-    group = services.multi_cam._groups.get(group_id)
-    if not group:
+    if not services.multi_cam.update_group(group_id, patch):
         raise HTTPException(status_code=404, detail="Group not found")
-    for key, value in patch.items():
-        if hasattr(group, key):
-            setattr(group, key, value)
-    services.settings.update({"groups": {g.id: g.__dict__ for g in services.multi_cam._groups.values()}})
     return {"ok": True}
 
 
 @router.delete("/groups/{group_id}")
 async def delete_group(group_id: str, services = Depends(get_services), user: User = Depends(get_current_user)):
     """Delete a camera group."""
-    if group_id not in services.multi_cam._groups:
+    if not services.multi_cam.delete_group(group_id):
         raise HTTPException(status_code=404, detail="Group not found")
-    del services.multi_cam._groups[group_id]
-    services.settings.update({"groups": {g.id: g.__dict__ for g in services.multi_cam._groups.values()}})
     return {"ok": True}
 
 
@@ -252,9 +235,8 @@ async def create_profile(
     user: User = Depends(get_current_user),
 ):
     """Create a camera profile."""
-    services.multi_cam._profiles[profile.id] = profile
-    services.settings.update({"profiles": {p.id: p.__dict__ for p in services.multi_cam._profiles.values()}})
-    return {"ok": True, "profile_id": profile.id}
+    profile_id = services.multi_cam.add_profile(profile)
+    return {"ok": True, "profile_id": profile_id}
 
 
 @router.patch("/profiles/{profile_id}")
@@ -265,23 +247,16 @@ async def update_profile(
     user: User = Depends(get_current_user),
 ):
     """Update a camera profile."""
-    profile = services.multi_cam._profiles.get(profile_id)
-    if not profile:
+    if not services.multi_cam.update_profile(profile_id, patch):
         raise HTTPException(status_code=404, detail="Profile not found")
-    for key, value in patch.items():
-        if hasattr(profile, key):
-            setattr(profile, key, value)
-    services.settings.update({"profiles": {p.id: p.__dict__ for p in services.multi_cam._profiles.values()}})
     return {"ok": True}
 
 
 @router.delete("/profiles/{profile_id}")
 async def delete_profile(profile_id: str, services = Depends(get_services), user: User = Depends(get_current_user)):
     """Delete a camera profile."""
-    if profile_id not in services.multi_cam._profiles:
+    if not services.multi_cam.delete_profile(profile_id):
         raise HTTPException(status_code=404, detail="Profile not found")
-    del services.multi_cam._profiles[profile_id]
-    services.settings.update({"profiles": {p.id: p.__dict__ for p in services.multi_cam._profiles.values()}})
     return {"ok": True}
 
 

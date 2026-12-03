@@ -148,7 +148,7 @@ Common entries:
 
 ```text
 Lycandrone Server starting
-Starting Lycandrone Server 1.2.0 from C:\Program Files\Lycandrone\config\config.json
+Starting Lycandrone Server 3.0.0 from C:\Program Files\Lycandrone\config\config.json
 Listening on http://0.0.0.0:8080 (TLS off)
 Stop requested; shutting down the CCTV server
 ```

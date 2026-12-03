@@ -48,7 +48,7 @@ Anonymous response:
 {
   "authenticated": false,
   "setup_required": true,
-  "version": "1.2.0",
+  "version": "3.0.0",
   "public_url": ""
 }
 ```
@@ -272,7 +272,7 @@ directory.
 `/healthz` (unauthenticated) returns only:
 
 ```json
-{"status": "ok", "version": "1.2.0", "uptime_s": 123, "camera_online": true}
+{"status": "ok", "version": "3.0.0", "uptime_s": 123, "camera_online": true}
 ```
 
 Use `/api/status` for the dashboard and monitoring. It includes `camera` (the

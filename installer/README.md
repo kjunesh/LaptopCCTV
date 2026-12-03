@@ -50,7 +50,7 @@ To allow signed local scripts permanently without administrator rights:
 Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
 ```
 
-The output is `dist\Lycandrone-Server-Setup-1.2.0.exe`.
+The output is `dist\Lycandrone-Server-Setup-3.0.0.exe`.
 
 `-Bundle` downloads the official Python 3.12 installer and Windows wheels into
 `installer\build`. Those files are **not** committed to source control and can
@@ -67,7 +67,7 @@ internet access for `pip install`.
 ## Silent install
 
 ```bat
-Lycandrone-Server-Setup-1.2.0.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="desktopicon,firewall,installvcredist"
+Lycandrone-Server-Setup-3.0.0.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /TASKS="desktopicon,firewall,installvcredist"
 ```
 
 The post-install step still registers and starts the service. It does not open
@@ -143,7 +143,7 @@ Use `install_remote.ps1` to deploy to other machines:
 .\install_remote.ps1 -TargetMachine "DESKTOP-ABC123" -Credential (Get-Credential)
 
 # Specify custom installer path
-.\install_remote.ps1 -InstallerPath ".\dist\Lycandrone-Server-Setup-1.2.0.exe"
+.\install_remote.ps1 -InstallerPath ".\dist\Lycandrone-Server-Setup-3.0.0.exe"
 ```
 
 ## Verification

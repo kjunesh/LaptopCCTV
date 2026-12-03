@@ -109,5 +109,153 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 CREATE INDEX IF NOT EXISTS ix_audit_logs_at ON audit_logs (at);
 CREATE INDEX IF NOT EXISTS ix_audit_logs_action ON audit_logs (action);
 
+-- v3 multi-camera tables
+CREATE TABLE IF NOT EXISTS cameras (
+    id INTEGER NOT NULL,
+    camera_id VARCHAR(32) NOT NULL,
+    name VARCHAR(80) NOT NULL,
+    type VARCHAR(16) NOT NULL DEFAULT 'local',
+    source VARCHAR(500) NOT NULL DEFAULT '0',
+    backend VARCHAR(16) NOT NULL DEFAULT 'auto',
+    enabled BOOLEAN NOT NULL DEFAULT 1,
+    group_id VARCHAR(32),
+    profile_id VARCHAR(32),
+
+    width INTEGER NOT NULL DEFAULT 1280,
+    height INTEGER NOT NULL DEFAULT 720,
+    fps INTEGER NOT NULL DEFAULT 15,
+    fourcc VARCHAR(4) NOT NULL DEFAULT 'MJPG',
+    stream_fps INTEGER NOT NULL DEFAULT 10,
+    jpeg_quality INTEGER NOT NULL DEFAULT 70,
+    low_stream_width INTEGER NOT NULL DEFAULT 640,
+    low_stream_fps INTEGER NOT NULL DEFAULT 5,
+    low_stream_quality INTEGER NOT NULL DEFAULT 55,
+    snapshot_quality INTEGER NOT NULL DEFAULT 90,
+    brightness INTEGER NOT NULL DEFAULT 100,
+
+    auto_fallback BOOLEAN NOT NULL DEFAULT 1,
+
+    onvif_config TEXT,
+    ptz_presets TEXT,
+
+    audio_enabled BOOLEAN NOT NULL DEFAULT 0,
+    audio_device VARCHAR(120) NOT NULL DEFAULT '',
+    audio_gain_db FLOAT NOT NULL DEFAULT 0.0,
+
+    recording_enabled BOOLEAN NOT NULL DEFAULT 1,
+    motion_enabled BOOLEAN NOT NULL DEFAULT 1,
+    ai_detection_enabled BOOLEAN NOT NULL DEFAULT 0,
+    ai_model VARCHAR(32) NOT NULL DEFAULT 'yolov8n',
+    detection_zones TEXT,
+    privacy_zones TEXT,
+
+    metadata_json TEXT,
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL,
+    PRIMARY KEY (id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_cameras_camera_id ON cameras (camera_id);
+CREATE INDEX IF NOT EXISTS ix_cameras_group_id ON cameras (group_id);
+CREATE INDEX IF NOT EXISTS ix_cameras_profile_id ON cameras (profile_id);
+CREATE INDEX IF NOT EXISTS ix_cameras_enabled ON cameras (enabled);
+
+CREATE TABLE IF NOT EXISTS camera_profiles (
+    id INTEGER NOT NULL,
+    profile_id VARCHAR(32) NOT NULL,
+    name VARCHAR(80) NOT NULL,
+    width INTEGER NOT NULL DEFAULT 1920,
+    height INTEGER NOT NULL DEFAULT 1080,
+    fps INTEGER NOT NULL DEFAULT 15,
+    stream_fps INTEGER NOT NULL DEFAULT 10,
+    jpeg_quality INTEGER NOT NULL DEFAULT 70,
+    low_stream_width INTEGER NOT NULL DEFAULT 640,
+    low_stream_fps INTEGER NOT NULL DEFAULT 5,
+    low_stream_quality INTEGER NOT NULL DEFAULT 55,
+    brightness INTEGER NOT NULL DEFAULT 100,
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL,
+    PRIMARY KEY (id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_camera_profiles_profile_id ON camera_profiles (profile_id);
+
+CREATE TABLE IF NOT EXISTS camera_groups (
+    id INTEGER NOT NULL,
+    group_id VARCHAR(32) NOT NULL,
+    name VARCHAR(80) NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    camera_ids_json TEXT NOT NULL DEFAULT '[]',
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL,
+    PRIMARY KEY (id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_camera_groups_group_id ON camera_groups (group_id);
+
+CREATE TABLE IF NOT EXISTS schedules (
+    id INTEGER NOT NULL,
+    schedule_id VARCHAR(32) NOT NULL,
+    name VARCHAR(80) NOT NULL,
+    camera_ids_json TEXT NOT NULL DEFAULT '[]',
+    type VARCHAR(16) NOT NULL DEFAULT 'recording',
+    cron_expression VARCHAR(64) NOT NULL DEFAULT '0 22 * * 1-5',
+    config_json TEXT NOT NULL DEFAULT '{}',
+    timezone VARCHAR(64) NOT NULL DEFAULT 'UTC',
+    enabled BOOLEAN NOT NULL DEFAULT 1,
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL,
+    PRIMARY KEY (id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_schedules_schedule_id ON schedules (schedule_id);
+CREATE INDEX IF NOT EXISTS ix_schedules_enabled ON schedules (enabled);
+
+CREATE TABLE IF NOT EXISTS action_rules (
+    id INTEGER NOT NULL,
+    rule_id VARCHAR(32) NOT NULL,
+    name VARCHAR(80) NOT NULL,
+    trigger_type VARCHAR(32) NOT NULL DEFAULT 'motion',
+    trigger_config_json TEXT NOT NULL DEFAULT '{}',
+    actions_json TEXT NOT NULL DEFAULT '[]',
+    cooldown_seconds INTEGER NOT NULL DEFAULT 60,
+    enabled BOOLEAN NOT NULL DEFAULT 1,
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL,
+    PRIMARY KEY (id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_action_rules_rule_id ON action_rules (rule_id);
+CREATE INDEX IF NOT EXISTS ix_action_rules_enabled ON action_rules (enabled);
+CREATE INDEX IF NOT EXISTS ix_action_rules_trigger_type ON action_rules (trigger_type);
+
+CREATE TABLE IF NOT EXISTS cloud_backups (
+    id INTEGER NOT NULL,
+    backup_id VARCHAR(32) NOT NULL,
+    type VARCHAR(16) NOT NULL DEFAULT 's3',
+    config_json TEXT NOT NULL DEFAULT '{}',
+    schedule_cron VARCHAR(64) NOT NULL DEFAULT '0 3 * * *',
+    filters_json TEXT NOT NULL DEFAULT '{}',
+    bandwidth_limit_kbps INTEGER,
+    enabled BOOLEAN NOT NULL DEFAULT 0,
+    last_run VARCHAR(32),
+    last_status VARCHAR(32),
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL,
+    PRIMARY KEY (id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_cloud_backups_backup_id ON cloud_backups (backup_id);
+
+CREATE TABLE IF NOT EXISTS webhooks (
+    id INTEGER NOT NULL,
+    webhook_id VARCHAR(32) NOT NULL,
+    name VARCHAR(80) NOT NULL,
+    url VARCHAR(500) NOT NULL DEFAULT '',
+    events_json TEXT NOT NULL DEFAULT '[]',
+    secret VARCHAR(255) NOT NULL DEFAULT '',
+    retry_policy_json TEXT NOT NULL DEFAULT '{}',
+    enabled BOOLEAN NOT NULL DEFAULT 1,
+    created_at DATETIME NOT NULL,
+    updated_at DATETIME NOT NULL,
+    PRIMARY KEY (id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_webhooks_webhook_id ON webhooks (webhook_id);
+CREATE INDEX IF NOT EXISTS ix_webhooks_enabled ON webhooks (enabled);
+
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;

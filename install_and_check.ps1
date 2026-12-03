@@ -14,7 +14,7 @@ Write-Host "=== Lycandrone Server Installation and Verification ==="
 # Determine the installer path
 if (-not $InstallerPath) {
     $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
-    $InstallerPath = Join-Path $scriptDir "dist\Lycandrone-Server-Setup-1.2.0.exe"
+    $InstallerPath = Join-Path $scriptDir "dist\Lycandrone-Server-Setup-3.0.0.exe"
 }
 
 $InstallerPath = (Resolve-Path -LiteralPath $InstallerPath -ErrorAction SilentlyContinue).Path
