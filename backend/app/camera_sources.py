@@ -185,10 +185,18 @@ class CameraSource(abc.ABC):
         with self._lock:
             self._settings = camera
             if motion is not None:
+                self._motion_settings = motion
                 self._motion.reconfigure(motion)
         self._restart.set()
         with self._frame_condition:
             self._frame_condition.notify_all()
+
+    def reconfigure_motion(self, motion: MotionSettings) -> None:
+        """Update motion settings without restarting the capture pipeline."""
+
+        with self._lock:
+            self._motion_settings = motion
+            self._motion.reconfigure(motion)
 
     def restart(self) -> None:
         self._restart.set()
@@ -199,6 +207,11 @@ class CameraSource(abc.ABC):
     def settings(self) -> CameraSettings:
         with self._lock:
             return self._settings
+
+    @property
+    def motion_settings(self) -> Optional[MotionSettings]:
+        with self._lock:
+            return self._motion_settings
 
     @property
     def camera_id(self) -> str:

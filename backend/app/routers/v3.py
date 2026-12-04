@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
-from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ValidationError
 
 from ..security import get_current_user, require_admin
 from ..models import User
@@ -25,6 +25,12 @@ LOG = logging.getLogger("laptopcctv.routers.v3")
 
 def get_services(request: Request):
     return request.app.state.services
+
+
+class CameraTestRequest(BaseModel):
+    type: Literal["local", "ip", "virtual", "composite"] = "local"
+    source: str
+    backend: Literal["auto", "dshow", "msmf", "any", "rtsp", "http", "onvif"] = "auto"
 
 
 router = APIRouter(prefix="/api/v3", tags=["v3"], dependencies=[Depends(require_admin)])
@@ -70,6 +76,7 @@ async def add_camera(
             height=camera.height,
             fps=camera.fps,
             enabled=camera.enabled,
+            settings=camera,
         )
         return {"ok": True, "camera_id": cam_id}
     except Exception as exc:
@@ -99,7 +106,18 @@ async def update_camera(
     user: User = Depends(get_current_user),
 ):
     """Update camera settings."""
-    if not services.multi_cam.update_camera(cam_id, patch):
+    cam = services.multi_cam.get_camera(cam_id)
+    if not cam:
+        raise HTTPException(status_code=404, detail="Camera not found")
+
+    data = cam.settings.model_dump()
+    data.update({key: value for key, value in patch.items() if key != "id"})
+    try:
+        validated = CameraV3Settings.model_validate(data)
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    if not services.multi_cam.update_camera(cam_id, validated.model_dump()):
         raise HTTPException(status_code=404, detail="Camera not found")
     return {"ok": True}
 
@@ -161,15 +179,13 @@ async def discover_onvif_cameras(timeout: float = Query(5.0, ge=1, le=30), servi
 
 @router.post("/cameras/test")
 async def test_camera_source(
-    type: str,
-    source: str,
-    backend: str = "auto",
+    payload: CameraTestRequest,
     services = Depends(get_services),
 ):
     """Test a camera source."""
     from ..camera_sources import CameraType, CameraBackend
     result = services.multi_cam.test_camera_source(
-        CameraType(type), source, CameraBackend(backend)
+        CameraType(payload.type), payload.source, CameraBackend(payload.backend)
     )
     return result
 
@@ -280,6 +296,10 @@ async def create_schedule(
     """Create a schedule."""
     if not services.scheduler.add_schedule(schedule):
         raise HTTPException(status_code=400, detail="Failed to add schedule")
+    runtime = services.settings.get()
+    schedules = {sid: s.model_dump() for sid, s in runtime.schedules.items()}
+    schedules[schedule.id] = schedule.model_dump()
+    services.settings.update({"schedules": schedules}, replace={"schedules"})
     return {"ok": True, "schedule_id": schedule.id}
 
 
@@ -291,17 +311,24 @@ async def update_schedule(
     user: User = Depends(get_current_user),
 ):
     """Update a schedule."""
-    # Get current runtime settings
     runtime = services.settings.get()
-    schedules = runtime.schedules
-    if schedule_id not in schedules:
+    existing = runtime.schedules.get(schedule_id)
+    if not existing:
         raise HTTPException(status_code=404, detail="Schedule not found")
 
+    schedule = existing.model_copy(deep=True)
     for key, value in patch.items():
-        if hasattr(schedules[schedule_id], key):
-            setattr(schedules[schedule_id], key, value)
+        if hasattr(schedule, key):
+            setattr(schedule, key, value)
+    schedule = ScheduleSettings.model_validate(schedule.model_dump())
 
-    services.settings.update({"schedules": {sid: s.__dict__ for sid, s in schedules.items()}})
+    # Re-register the APScheduler job so cron/name/type changes take effect.
+    if not services.scheduler.add_schedule(schedule):
+        raise HTTPException(status_code=400, detail="Invalid schedule")
+
+    schedules = {sid: s.model_dump() for sid, s in runtime.schedules.items()}
+    schedules[schedule_id] = schedule.model_dump()
+    services.settings.update({"schedules": schedules}, replace={"schedules"})
     return {"ok": True}
 
 
@@ -311,8 +338,8 @@ async def delete_schedule(schedule_id: str, services = Depends(get_services), us
     if not services.scheduler.remove_schedule(schedule_id):
         raise HTTPException(status_code=404, detail="Schedule not found")
     runtime = services.settings.get()
-    schedules = {sid: s.__dict__ for sid, s in runtime.schedules.items() if sid != schedule_id}
-    services.settings.update({"schedules": schedules})
+    schedules = {sid: s.model_dump() for sid, s in runtime.schedules.items() if sid != schedule_id}
+    services.settings.update({"schedules": schedules}, replace={"schedules"})
     return {"ok": True}
 
 
@@ -321,6 +348,12 @@ async def enable_schedule(schedule_id: str, enabled: bool = Query(True), service
     """Enable or disable a schedule."""
     if not services.scheduler.enable_schedule(schedule_id, enabled):
         raise HTTPException(status_code=404, detail="Schedule not found")
+    runtime = services.settings.get()
+    schedule = runtime.schedules.get(schedule_id)
+    if schedule:
+        schedules = {sid: s.model_dump() for sid, s in runtime.schedules.items()}
+        schedules[schedule_id] = schedule.model_copy(update={"enabled": enabled}).model_dump()
+        services.settings.update({"schedules": schedules}, replace={"schedules"})
     return {"ok": True}
 
 
@@ -352,9 +385,9 @@ async def create_rule(
     """Create an action rule."""
     services.rules_engine.add_rule(rule)
     runtime = services.settings.get()
-    rules = {r.id: r.__dict__ for r in runtime.rules.values()}
-    rules[rule.id] = rule.__dict__
-    services.settings.update({"rules": rules})
+    rules = {rid: r.model_dump() for rid, r in runtime.rules.items()}
+    rules[rule.id] = rule.model_dump()
+    services.settings.update({"rules": rules}, replace={"rules"})
     return {"ok": True, "rule_id": rule.id}
 
 
@@ -367,16 +400,23 @@ async def update_rule(
 ):
     """Update an action rule."""
     runtime = services.settings.get()
-    rules = runtime.rules
-    if rule_id not in rules:
+    existing = runtime.rules.get(rule_id)
+    if not existing:
         raise HTTPException(status_code=404, detail="Rule not found")
 
+    rule = existing.model_copy(deep=True)
     for key, value in patch.items():
-        if hasattr(rules[rule_id], key):
-            setattr(rules[rule_id], key, value)
+        if hasattr(rule, key):
+            setattr(rule, key, value)
+    rule = ActionRuleSettings.model_validate(rule.model_dump())
 
+    rules = {rid: r.model_copy(deep=True) for rid, r in runtime.rules.items()}
+    rules[rule_id] = rule
     services.rules_engine.load_rules(rules)
-    services.settings.update({"rules": {rid: r.__dict__ for rid, r in rules.items()}})
+    services.settings.update(
+        {"rules": {rid: r.model_dump() for rid, r in rules.items()}},
+        replace={"rules"},
+    )
     return {"ok": True}
 
 
@@ -386,8 +426,8 @@ async def delete_rule(rule_id: str, services = Depends(get_services), user: User
     if not services.rules_engine.remove_rule(rule_id):
         raise HTTPException(status_code=404, detail="Rule not found")
     runtime = services.settings.get()
-    rules = {rid: r.__dict__ for rid, r in runtime.rules.items() if rid != rule_id}
-    services.settings.update({"rules": rules})
+    rules = {rid: r.model_dump() for rid, r in runtime.rules.items() if rid != rule_id}
+    services.settings.update({"rules": rules}, replace={"rules"})
     return {"ok": True}
 
 
@@ -451,7 +491,7 @@ async def ai_detect(
     if not cam:
         raise HTTPException(status_code=404, detail="Camera not found")
 
-    frame = cam.read()
+    frame = cam.current_frame()
     if frame is None:
         raise HTTPException(status_code=503, detail="No frame available")
 
@@ -473,7 +513,7 @@ async def ai_detect_person(
     if not cam:
         raise HTTPException(status_code=404, detail="Camera not found")
 
-    frame = cam.read()
+    frame = cam.current_frame()
     if frame is None:
         raise HTTPException(status_code=503, detail="No frame available")
 
@@ -493,7 +533,7 @@ async def ai_detect_vehicle(
     if not cam:
         raise HTTPException(status_code=404, detail="Camera not found")
 
-    frame = cam.read()
+    frame = cam.current_frame()
     if frame is None:
         raise HTTPException(status_code=503, detail="No frame available")
 
@@ -513,7 +553,7 @@ async def ai_detect_animal(
     if not cam:
         raise HTTPException(status_code=404, detail="Camera not found")
 
-    frame = cam.read()
+    frame = cam.current_frame()
     if frame is None:
         raise HTTPException(status_code=503, detail="No frame available")
 
@@ -550,9 +590,9 @@ async def create_backup(
     """Create a cloud backup configuration."""
     services.cloud_backup.add_backup(backup)
     runtime = services.settings.get()
-    backups = {bid: b.__dict__ for bid, b in runtime.backup.items()}
-    backups[backup.id] = backup.__dict__
-    services.settings.update({"backup": backups})
+    backups = {bid: b.model_dump() for bid, b in runtime.backup.items()}
+    backups[backup.id] = backup.model_dump()
+    services.settings.update({"backup": backups}, replace={"backup"})
     return {"ok": True, "backup_id": backup.id}
 
 
@@ -565,16 +605,23 @@ async def update_backup(
 ):
     """Update a cloud backup configuration."""
     runtime = services.settings.get()
-    backups = runtime.backup
-    if backup_id not in backups:
+    existing = runtime.backup.get(backup_id)
+    if not existing:
         raise HTTPException(status_code=404, detail="Backup not found")
 
+    backup = existing.model_copy(deep=True)
     for key, value in patch.items():
-        if hasattr(backups[backup_id], key):
-            setattr(backups[backup_id], key, value)
+        if hasattr(backup, key):
+            setattr(backup, key, value)
+    backup = CloudBackupSettings.model_validate(backup.model_dump())
 
+    backups = {bid: b.model_copy(deep=True) for bid, b in runtime.backup.items()}
+    backups[backup_id] = backup
     services.cloud_backup.load_backups(backups)
-    services.settings.update({"backup": {bid: b.__dict__ for bid, b in backups.items()}})
+    services.settings.update(
+        {"backup": {bid: b.model_dump() for bid, b in backups.items()}},
+        replace={"backup"},
+    )
     return {"ok": True}
 
 
@@ -584,8 +631,8 @@ async def delete_backup(backup_id: str, services = Depends(get_services), user: 
     if not services.cloud_backup.remove_backup(backup_id):
         raise HTTPException(status_code=404, detail="Backup not found")
     runtime = services.settings.get()
-    backups = {bid: b.__dict__ for bid, b in runtime.backup.items() if bid != backup_id}
-    services.settings.update({"backup": backups})
+    backups = {bid: b.model_dump() for bid, b in runtime.backup.items() if bid != backup_id}
+    services.settings.update({"backup": backups}, replace={"backup"})
     return {"ok": True}
 
 
@@ -624,9 +671,9 @@ async def create_webhook(
     """Create a webhook configuration."""
     services.webhook_manager.add_webhook(webhook)
     runtime = services.settings.get()
-    webhooks = {wid: w.__dict__ for wid, w in runtime.webhooks.items()}
-    webhooks[webhook.id] = webhook.__dict__
-    services.settings.update({"webhooks": webhooks})
+    webhooks = {wid: w.model_dump() for wid, w in runtime.webhooks.items()}
+    webhooks[webhook.id] = webhook.model_dump()
+    services.settings.update({"webhooks": webhooks}, replace={"webhooks"})
     return {"ok": True, "webhook_id": webhook.id}
 
 
@@ -639,16 +686,23 @@ async def update_webhook(
 ):
     """Update a webhook configuration."""
     runtime = services.settings.get()
-    webhooks = runtime.webhooks
-    if webhook_id not in webhooks:
+    existing = runtime.webhooks.get(webhook_id)
+    if not existing:
         raise HTTPException(status_code=404, detail="Webhook not found")
 
+    webhook = existing.model_copy(deep=True)
     for key, value in patch.items():
-        if hasattr(webhooks[webhook_id], key):
-            setattr(webhooks[webhook_id], key, value)
+        if hasattr(webhook, key):
+            setattr(webhook, key, value)
+    webhook = WebhookSettings.model_validate(webhook.model_dump())
 
+    webhooks = {wid: w.model_copy(deep=True) for wid, w in runtime.webhooks.items()}
+    webhooks[webhook_id] = webhook
     services.webhook_manager.load_webhooks(webhooks)
-    services.settings.update({"webhooks": {wid: w.__dict__ for wid, w in webhooks.items()}})
+    services.settings.update(
+        {"webhooks": {wid: w.model_dump() for wid, w in webhooks.items()}},
+        replace={"webhooks"},
+    )
     return {"ok": True}
 
 
@@ -658,8 +712,8 @@ async def delete_webhook(webhook_id: str, services = Depends(get_services), user
     if not services.webhook_manager.remove_webhook(webhook_id):
         raise HTTPException(status_code=404, detail="Webhook not found")
     runtime = services.settings.get()
-    webhooks = {wid: w.__dict__ for wid, w in runtime.webhooks.items() if wid != webhook_id}
-    services.settings.update({"webhooks": webhooks})
+    webhooks = {wid: w.model_dump() for wid, w in runtime.webhooks.items() if wid != webhook_id}
+    services.settings.update({"webhooks": webhooks}, replace={"webhooks"})
     return {"ok": True}
 
 

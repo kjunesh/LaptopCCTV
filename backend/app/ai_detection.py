@@ -313,7 +313,7 @@ def download_yolo_model(model_name: str = "yolov8n", output_dir: str = "models")
         LOG.info("Model already exists: %s", output_path)
         return True
 
-    url = f"https://github.com/ultralytics/assets/releases/download/v8.3.0/{model_name}.onnx"
+    url = f"https://github.com/ultralytics/assets/releases/download/v8.4.0/{model_name}.onnx"
 
     try:
         LOG.info("Downloading %s from %s", model_name, url)

@@ -289,9 +289,9 @@ class ActionRuleEngine:
 
     def remove_rule(self, rule_id: str) -> bool:
         with self._lock:
-            self._rules.pop(rule_id, None)
+            removed = self._rules.pop(rule_id, None) is not None
             self._last_triggered.pop(rule_id, None)
-        return True
+        return removed
 
     def enable_rule(self, rule_id: str, enabled: bool) -> bool:
         with self._lock:

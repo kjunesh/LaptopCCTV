@@ -15,6 +15,7 @@ import logging
 import re
 import threading
 import uuid
+from collections.abc import Iterable
 from typing import Any, Callable, Literal, Optional
 from urllib.parse import urlparse
 
@@ -628,8 +629,16 @@ class SettingsStore:
                 _set_path(data, path, MASK)
         return {"settings": data, "secret_status": secret_status, "mask": MASK}
 
-    def update(self, patch: dict[str, Any]) -> RuntimeSettings:
-        """Merge a (partial) settings object, validate and persist it."""
+    def update(
+        self, patch: dict[str, Any], *, replace: Iterable[str] = ()
+    ) -> RuntimeSettings:
+        """Merge a (partial) settings object, validate and persist it.
+
+        ``replace`` names top-level sections whose value must replace the
+        stored section instead of being deep-merged.  Deleting an entry from a
+        settings map (cameras, schedules, rules, ...) only works when the whole
+        section is replaced, because a merge keeps keys missing from the patch.
+        """
 
         if not isinstance(patch, dict):
             raise ValueError("Settings payload must be a JSON object")
@@ -651,6 +660,9 @@ class SettingsStore:
                     _set_path(patch, path, _get_path(current, path) or "")
 
         merged = _deep_merge(current, patch)
+        for section in replace:
+            if section in patch:
+                merged[section] = copy.deepcopy(patch[section])
         validated = RuntimeSettings.model_validate(merged)
 
         with self._lock:

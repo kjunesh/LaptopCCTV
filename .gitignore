@@ -46,6 +46,9 @@ env/
 /installer/build/
 /dist/
 
+# Downloaded AI models (fetched on demand)
+/models/
+
 # Editor and OS files
 .vscode/
 .idea/

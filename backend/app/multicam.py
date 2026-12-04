@@ -229,7 +229,12 @@ class MultiCameraManager:
                     LOG.info("Added camera %s: %s", cam_id, cam_data.name)
                     continue
 
-                cam.reconfigure(cam_data, runtime.motion)
+                settings_changed = cam.settings != cam_data
+                motion_changed = cam.motion_settings != runtime.motion
+                if settings_changed:
+                    cam.reconfigure(cam_data, runtime.motion)
+                elif motion_changed:
+                    cam.reconfigure_motion(runtime.motion)
                 # Update the immutable CameraInfo snapshot used by status/API.
                 self._camera_infos[cam_id] = CameraInfo(
                     id=cam_id,
@@ -270,6 +275,7 @@ class MultiCameraManager:
         type: CameraType,
         source: str,
         backend: CameraBackend = CameraBackend.AUTO,
+        settings: Optional[CameraSettings] = None,
         **kwargs
     ) -> str:
         cam_id = str(uuid.uuid4())[:8]
@@ -281,39 +287,49 @@ class MultiCameraManager:
             backend=backend,
             **kwargs
         )
-        # Pass all relevant kwargs to CameraV3Settings
-        settings = CameraSettings(
-            name=name,
-            source=source,
-            backend=backend.value,
-            width=kwargs.get("width", 1280),
-            height=kwargs.get("height", 720),
-            fps=kwargs.get("fps", 15),
-            enabled=kwargs.get("enabled", True),
-            group_id=kwargs.get("group_id"),
-            profile_id=kwargs.get("profile_id"),
-            fourcc=kwargs.get("fourcc", "MJPG"),
-            stream_fps=kwargs.get("stream_fps", 10),
-            jpeg_quality=kwargs.get("jpeg_quality", 70),
-            low_stream_width=kwargs.get("low_stream_width", 640),
-            low_stream_fps=kwargs.get("low_stream_fps", 5),
-            low_stream_quality=kwargs.get("low_stream_quality", 55),
-            snapshot_quality=kwargs.get("snapshot_quality", 90),
-            brightness=kwargs.get("brightness", 100),
-            auto_fallback=kwargs.get("auto_fallback", True),
-            onvif_config=kwargs.get("onvif_config"),
-            ptz_presets=kwargs.get("ptz_presets", []),
-            audio_enabled=kwargs.get("audio_enabled", False),
-            audio_device=kwargs.get("audio_device", ""),
-            audio_gain_db=kwargs.get("audio_gain_db", 0.0),
-            recording_enabled=kwargs.get("recording_enabled", True),
-            motion_enabled=kwargs.get("motion_enabled", True),
-            ai_detection_enabled=kwargs.get("ai_detection_enabled", False),
-            ai_model=kwargs.get("ai_model", "yolov8n"),
-            detection_zones=kwargs.get("detection_zones", []),
-            privacy_zones=kwargs.get("privacy_zones", []),
-        )
-        motion = MotionSettings()
+        if settings is None:
+            # Build settings from keyword arguments (legacy callers).
+            settings = CameraSettings(
+                name=name,
+                source=source,
+                backend=backend.value,
+                width=kwargs.get("width", 1280),
+                height=kwargs.get("height", 720),
+                fps=kwargs.get("fps", 15),
+                enabled=kwargs.get("enabled", True),
+                group_id=kwargs.get("group_id"),
+                profile_id=kwargs.get("profile_id"),
+                fourcc=kwargs.get("fourcc", "MJPG"),
+                stream_fps=kwargs.get("stream_fps", 10),
+                jpeg_quality=kwargs.get("jpeg_quality", 70),
+                low_stream_width=kwargs.get("low_stream_width", 640),
+                low_stream_fps=kwargs.get("low_stream_fps", 5),
+                low_stream_quality=kwargs.get("low_stream_quality", 55),
+                snapshot_quality=kwargs.get("snapshot_quality", 90),
+                brightness=kwargs.get("brightness", 100),
+                auto_fallback=kwargs.get("auto_fallback", True),
+                onvif_config=kwargs.get("onvif_config"),
+                ptz_presets=kwargs.get("ptz_presets", []),
+                audio_enabled=kwargs.get("audio_enabled", False),
+                audio_device=kwargs.get("audio_device", ""),
+                audio_gain_db=kwargs.get("audio_gain_db", 0.0),
+                recording_enabled=kwargs.get("recording_enabled", True),
+                motion_enabled=kwargs.get("motion_enabled", True),
+                ai_detection_enabled=kwargs.get("ai_detection_enabled", False),
+                ai_model=kwargs.get("ai_model", "yolov8n"),
+                detection_zones=kwargs.get("detection_zones", []),
+                privacy_zones=kwargs.get("privacy_zones", []),
+            )
+        else:
+            settings = settings.model_copy(
+                update={
+                    "id": cam_id,
+                    "name": name,
+                    "source": source,
+                    "backend": backend.value,
+                }
+            )
+        motion = self._settings_store.get().motion
 
         source_obj = create_camera_source(info, settings, motion)
         source_obj.attach(self._recorder, self._on_video)
@@ -394,7 +410,8 @@ class MultiCameraManager:
         return True
 
     def discover_local_cameras(self, backend: str = "auto") -> list[CameraInfo]:
-        devices, error = enumerate_camera_devices(backend)
+        label = backend.value if isinstance(backend, CameraBackend) else backend
+        devices, error = enumerate_camera_devices(label)
         if error:
             LOG.warning("Local camera discovery: %s", error)
 
@@ -523,14 +540,14 @@ class MultiCameraManager:
         cam_dict["backend"] = info.backend.value
         cam_dict["metadata"] = info.metadata
         data["cameras"][cam_id] = cam_dict
-        self._settings_store.update({"cameras": data["cameras"]})
+        self._settings_store.update({"cameras": data["cameras"]}, replace={"cameras"})
 
     def _delete_camera(self, cam_id: str) -> None:
         runtime = self._settings_store.get()
         data = runtime.model_dump()
         if "cameras" in data and cam_id in data["cameras"]:
             del data["cameras"][cam_id]
-            self._settings_store.update({"cameras": data["cameras"]})
+            self._settings_store.update({"cameras": data["cameras"]}, replace={"cameras"})
 
     def _start_health_check(self) -> None:
         self._health_stop.clear()
@@ -583,9 +600,8 @@ class MultiCameraManager:
         self._groups[group.id] = CameraGroup(
             id=group.id, name=group.name, description=group.description, camera_ids=group.camera_ids
         )
-        runtime = self._settings_store.get()
         groups = {g.id: g.__dict__ for g in self._groups.values()}
-        self._settings_store.update({"groups": groups})
+        self._settings_store.update({"groups": groups}, replace={"groups"})
         return group.id
 
     def update_group(self, group_id: str, patch: dict[str, Any]) -> bool:
@@ -595,18 +611,16 @@ class MultiCameraManager:
         for key, value in patch.items():
             if hasattr(group, key):
                 setattr(group, key, value)
-        runtime = self._settings_store.get()
         groups = {g.id: g.__dict__ for g in self._groups.values()}
-        self._settings_store.update({"groups": groups})
+        self._settings_store.update({"groups": groups}, replace={"groups"})
         return True
 
     def delete_group(self, group_id: str) -> bool:
         if group_id not in self._groups:
             return False
         del self._groups[group_id]
-        runtime = self._settings_store.get()
         groups = {g.id: g.__dict__ for g in self._groups.values()}
-        self._settings_store.update({"groups": groups})
+        self._settings_store.update({"groups": groups}, replace={"groups"})
         return True
 
     def add_profile(self, profile: CameraProfileSettings) -> str:
@@ -617,9 +631,8 @@ class MultiCameraManager:
             low_stream_width=profile.low_stream_width, low_stream_fps=profile.low_stream_fps,
             low_stream_quality=profile.low_stream_quality, brightness=profile.brightness
         )
-        runtime = self._settings_store.get()
         profiles = {p.id: p.__dict__ for p in self._profiles.values()}
-        self._settings_store.update({"profiles": profiles})
+        self._settings_store.update({"profiles": profiles}, replace={"profiles"})
         return profile.id
 
     def update_profile(self, profile_id: str, patch: dict[str, Any]) -> bool:
@@ -629,18 +642,16 @@ class MultiCameraManager:
         for key, value in patch.items():
             if hasattr(profile, key):
                 setattr(profile, key, value)
-        runtime = self._settings_store.get()
         profiles = {p.id: p.__dict__ for p in self._profiles.values()}
-        self._settings_store.update({"profiles": profiles})
+        self._settings_store.update({"profiles": profiles}, replace={"profiles"})
         return True
 
     def delete_profile(self, profile_id: str) -> bool:
         if profile_id not in self._profiles:
             return False
         del self._profiles[profile_id]
-        runtime = self._settings_store.get()
         profiles = {p.id: p.__dict__ for p in self._profiles.values()}
-        self._settings_store.update({"profiles": profiles})
+        self._settings_store.update({"profiles": profiles}, replace={"profiles"})
         return True
 
 
