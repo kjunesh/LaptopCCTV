@@ -800,9 +800,16 @@ async def delete_webhook(webhook_id: str, services = Depends(get_services), user
 @wizard_router.get("/wizard/status")
 async def wizard_status(services = Depends(get_services)):
     """Get setup wizard status."""
+    setup_required = not services.security.has_users()
     wizard = getattr(services, 'wizard', None)
     if not wizard:
-        return {"completed": True, "step": 0, "total_steps": 11, "progress": 100}
+        return {
+            "completed": True,
+            "step": 0,
+            "total_steps": 11,
+            "progress": 100,
+            "setup_required": setup_required,
+        }
 
     return {
         "completed": wizard.is_completed,
@@ -810,6 +817,27 @@ async def wizard_status(services = Depends(get_services)):
         "total_steps": wizard.total_steps,
         "progress": wizard.progress,
         "current_step_info": wizard.get_step_info(wizard.step + 1),
+        "setup_required": setup_required,
+    }
+
+
+@wizard_router.get("/wizard/token")
+async def wizard_check_token(
+    token: str = Query(""),
+    services = Depends(get_services),
+):
+    """Check a setup token without side effects.
+
+    The first-run page calls this before reusing a token cached in the
+    browser, so an old token from a previous installation is discarded
+    instead of being submitted and rejected with "invalid setup token".
+    """
+
+    has_users = services.security.has_users()
+    token_valid = (not has_users) and services.security.validate_setup_token(token)
+    return {
+        "valid": bool(token_valid),
+        "setup_required": not has_users,
     }
 
 

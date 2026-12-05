@@ -145,6 +145,35 @@ def test_setup_creates_admin_and_session(admin, paths: AppPaths) -> None:
     assert root.headers["location"] == "/dashboard"
 
 
+def test_wizard_token_validation(client, paths: AppPaths) -> None:
+    token = paths.setup_token_file.read_text(encoding="utf-8").strip()
+
+    valid = client.get("/api/v3/wizard/token", params={"token": token})
+    assert valid.status_code == 200
+    assert valid.json() == {"valid": True, "setup_required": True}
+
+    stale = client.get("/api/v3/wizard/token", params={"token": "old-reinstall-token"})
+    assert stale.status_code == 200
+    assert stale.json() == {"valid": False, "setup_required": True}
+
+    missing = client.get("/api/v3/wizard/token")
+    assert missing.status_code == 200
+    assert missing.json()["valid"] is False
+
+
+def test_stale_setup_token_rejected_after_setup(admin, paths: AppPaths) -> None:
+    client, _csrf, _user = admin
+    assert not paths.setup_token_file.exists()
+
+    # Simulate a token left behind by an interrupted earlier installation.
+    paths.setup_token_file.parent.mkdir(parents=True, exist_ok=True)
+    paths.setup_token_file.write_text("stale-token\n", encoding="utf-8")
+
+    check = client.get("/api/v3/wizard/token", params={"token": "stale-token"})
+    assert check.status_code == 200
+    assert check.json() == {"valid": False, "setup_required": False}
+
+
 def test_login_logout_and_password_change(admin) -> None:
     client, csrf, _user = admin
 

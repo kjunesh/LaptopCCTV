@@ -25,6 +25,7 @@ from .config import (
     AppPaths,
     ConfigError,
     StartupConfig,
+    clear_setup_token,
     is_https,
     load_startup_config,
 )
@@ -120,6 +121,13 @@ def create_app(
                 "First-run setup is required. The setup token is stored in %s",
                 paths.setup_token_file,
             )
+        else:
+            # A token left behind by an interrupted earlier setup (or an
+            # upgrade) must not survive: setup is already complete, and a
+            # stale token only produces confusing "invalid token" errors on
+            # reinstall.  Removing it also lets the installer reliably tell
+            # "/login" apart from "/setup".
+            clear_setup_token(paths)
         system_monitor = SystemMonitor(startup, paths)
         alerts = AlertService(db, paths, startup, settings)
         audio = AudioManager(settings.get().audio)

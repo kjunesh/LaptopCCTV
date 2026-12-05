@@ -221,6 +221,49 @@ const wizard = {
         setTimeout(() => alert.classList.add('d-none'), 5000);
       },
 
+      clearSetupToken(message) {
+        this.setupToken = '';
+        try { sessionStorage.removeItem('setup_token'); } catch (e) { /* ignore */ }
+        const input = document.getElementById('token');
+        if (input) input.value = '';
+        if (message) this.showAlert(message);
+      },
+
+      async validateSetupToken() {
+        // A token cached by an earlier installation must not be trusted: a
+        // reinstall starts with a fresh token, and reusing the old one made
+        // the first wizard step fail with "Invalid setup token".
+        let saved = '';
+        try { saved = sessionStorage.getItem('setup_token') || ''; } catch (e) { /* ignore */ }
+        const tokenInput = document.getElementById('token');
+        const current = (tokenInput && tokenInput.value.trim()) || saved;
+        if (!current) return;
+        let data = null;
+        try {
+          const res = await fetch(`/api/v3/wizard/token?token=${encodeURIComponent(current)}`, {
+            credentials: 'include',
+          });
+          if (res.ok) data = await res.json();
+        } catch (e) {
+          return;
+        }
+        if (!data) return;
+        if (!data.setup_required) {
+          this.clearSetupToken('');
+          window.location.replace('/login');
+          return;
+        }
+        if (!data.valid) {
+          this.clearSetupToken(
+            'The saved setup token is no longer valid. Copy the current token from the token file and enter it below.'
+          );
+          return;
+        }
+        this.setupToken = current;
+        if (tokenInput) tokenInput.value = current;
+        try { sessionStorage.setItem('setup_token', current); } catch (e) { /* ignore */ }
+      },
+
       async api(endpoint, options = {}) {
         const token = localStorage.getItem('auth_token');
         const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
@@ -238,7 +281,16 @@ const wizard = {
         });
         if (!res.ok) {
           const err = await res.json().catch(() => ({ detail: 'Request failed' }));
-          throw new Error(err.detail || `HTTP ${res.status}`);
+          const detail = err.detail || `HTTP ${res.status}`;
+          if (res.status === 403 && endpoint.startsWith('/wizard/') && /token/i.test(detail)) {
+            // Drop the stale token so the user can paste the current one
+            // instead of retrying with a token that can never work.
+            this.clearSetupToken();
+            throw new Error(
+              'The setup token is invalid or has expired. Copy the current token from the token file and enter it again.'
+            );
+          }
+          throw new Error(detail);
         }
         return res.json();
       },
@@ -568,6 +620,7 @@ const wizard = {
 
           const res = await this.api('/wizard/complete', { method: 'POST' });
           if (res.ok) {
+            try { sessionStorage.removeItem('setup_token'); } catch (e) { /* ignore */ }
             window.location.href = res.redirect || '/dashboard';
           } else {
             throw new Error(res.error || 'Setup failed');
@@ -584,13 +637,10 @@ const wizard = {
 window.wizardState = wizard;
 
 document.addEventListener('DOMContentLoaded', () => {
-  // Restore the setup token after a reload so the user does not have to
-  // retrieve it from disk again (it expires when the wizard completes).
-  const tokenInput = document.getElementById('token');
-  const savedToken = sessionStorage.getItem('setup_token');
-  if (tokenInput && savedToken && !tokenInput.value) {
-    tokenInput.value = savedToken;
-  }
+  // Restore the setup token after a reload only if the server confirms it is
+  // still the current token.  Old tokens from a previous installation are
+  // discarded (see validateSetupToken).
+  wizard.validateSetupToken();
 
   // Password strength meter
   const passwordInput = document.getElementById('password');

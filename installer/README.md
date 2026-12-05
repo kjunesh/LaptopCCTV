@@ -82,19 +82,46 @@ installer with the same silent switches.
 
 ## Installer actions
 
-1. Stops and removes a previous `LaptopCCTV` service registration.
-2. Copies application files, logo assets, docs, service scripts and the Inno helper scripts.
-3. Installs Python 3.12 if missing and a bundled Python installer is present.
-4. Creates `.venv` and installs `backend\requirements-runtime.txt`.
-5. Writes `config\config.json` with `data_dir=C:\ProgramData\LaptopCCTV` and
+1. Detects a previous install; in interactive mode it asks whether to remove
+   the old program files and `.venv` for a clean reinstall (or pass `/CLEAN`).
+   `config\config.json` and `C:\ProgramData\LaptopCCTV` are always kept.
+2. Stops and removes a previous `LaptopCCTV` service registration.
+3. Copies application files, logo assets, docs, service scripts and the Inno helper scripts.
+4. Installs Python 3.12 if missing and a bundled Python installer is present.
+5. Creates `.venv` and installs `backend\requirements-runtime.txt`.
+6. Writes `config\config.json` with `data_dir=C:\ProgramData\LaptopCCTV` and
    port `8080` if a config does not already exist.
-6. Creates a Domain/Private Windows Firewall rule for the dashboard port.
-7. Optionally installs Visual C++ Redistributable (if `/TASKS=installvcredist` or bundled).
-8. Registers and starts the `LaptopCCTV` Windows service, with restart-on-
+7. Creates a Domain/Private Windows Firewall rule for the dashboard port.
+8. Optionally installs Visual C++ Redistributable (if `/TASKS=installvcredist` or bundled).
+9. Registers and starts the `LaptopCCTV` Windows service, with restart-on-
    failure recovery.
-9. Waits for `/healthz`, writes `LaptopCCTV.url`, then opens `/setup` (or
-   `/login` if an administrator already exists).
-10. Shows the one-time setup token in an interactive install.
+10. Waits for `/healthz`, then asks the running server whether setup is still
+    required. It writes `LaptopCCTV.url`, opens `/setup` with the current token
+    or `/login` if an administrator already exists.
+11. Shows the one-time setup token in an interactive install (first run only).
+
+## Clean reinstall
+
+When the installer finds an existing installation, interactive mode asks:
+
+> Remove the old program files and Python virtual environment for a clean
+> reinstall?
+
+Choosing **Yes** deletes `{app}\.venv`, `backend`, `frontend`, `service`,
+`docs`, `installer`, `logs` and `temp`, then copies a fresh set. The data
+directory and `config\config.json` are kept. For a silent clean upgrade:
+
+```powershell
+Lycandrone-Server-Setup-3.0.0.exe /VERYSILENT /CLEAN
+```
+
+## Setup token on reinstall
+
+The token is only valid while no administrator exists. A leftover token from an
+interrupted setup is removed at startup once a user exists, the setup page
+validates any browser-cached token before using it, and the installer decides
+between `/setup` and `/login` from the server state instead of a token file.
+This prevents the *invalid setup token* error on reinstalls.
 
 ## Uninstall
 

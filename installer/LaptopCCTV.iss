@@ -102,6 +102,15 @@ Type: files; Name: "{app}\config\config.json"
 Type: files; Name: "{app}\LaptopCCTV.url"
 
 [Code]
+var
+  CleanUpgradeChosen: Integer;  // -1 = not decided, 0 = keep files, 1 = clean
+
+function InitializeSetup(): Boolean;
+begin
+  CleanUpgradeChosen := -1;
+  Result := True;
+end;
+
 function InteractiveParam(Param: String): String;
 begin
   if WizardSilent then
@@ -126,14 +135,145 @@ begin
     Result := '';
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+function CmdLineParamExists(const Value: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+  begin
+    if CompareText(ParamStr(I), Value) = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+function RunHiddenCode(const FileName, Params: String): Integer;
 var
   ResultCode: Integer;
 begin
-  // Stop the old service before replacing files in .venv or the app directory.
-  Exec(ExpandConstant('{sys}\net.exe'), 'stop {#MyServiceName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec(ExpandConstant('{sys}\sc.exe'), 'delete {#MyServiceName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  if Exec(FileName, Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Result := ResultCode
+  else
+    Result := -1;
+end;
+
+function ServiceExists(): Boolean;
+begin
+  Result := RunHiddenCode(ExpandConstant('{sys}\sc.exe'), 'query {#MyServiceName}') = 0;
+end;
+
+function ServiceStopped(): Boolean;
+begin
+  Result := RunHiddenCode(
+    ExpandConstant('{sys}\cmd.exe'),
+    '/c sc query {#MyServiceName} | find /i "STOPPED" >nul') = 0;
+end;
+
+procedure StopAndRemoveService();
+var
+  I: Integer;
+begin
+  RunHiddenCode(ExpandConstant('{sys}\net.exe'), 'stop {#MyServiceName}');
+  for I := 1 to 30 do
+  begin
+    if not ServiceExists() then
+      Break;
+    if ServiceStopped() then
+      Break;
+    Sleep(500);
+  end;
+  RunHiddenCode(ExpandConstant('{sys}\sc.exe'), 'delete {#MyServiceName}');
   Sleep(750);
+end;
+
+procedure RemovePreviousProgramFiles();
+begin
+  // Remove code and dependencies so a reinstall cannot run stale Python
+  // modules or a half-broken virtualenv.  {app}\config is kept on purpose:
+  // it holds the data_dir/port/TLS settings that point at the user's data.
+  DelTree(ExpandConstant('{app}\.venv'), True, True, True);
+  DelTree(ExpandConstant('{app}\backend'), True, True, True);
+  DelTree(ExpandConstant('{app}\frontend'), True, True, True);
+  DelTree(ExpandConstant('{app}\service'), True, True, True);
+  DelTree(ExpandConstant('{app}\docs'), True, True, True);
+  DelTree(ExpandConstant('{app}\installer'), True, True, True);
+  DelTree(ExpandConstant('{app}\logs'), True, True, True);
+  DelTree(ExpandConstant('{app}\temp'), True, True, True);
+  DeleteFile(ExpandConstant('{app}\LaptopCCTV.url'));
+end;
+
+function ShouldCleanUpgrade(): Boolean;
+var
+  HasPrevious: Boolean;
+  Answer: Integer;
+begin
+  if CleanUpgradeChosen >= 0 then
+  begin
+    Result := CleanUpgradeChosen = 1;
+    Exit;
+  end;
+
+  HasPrevious :=
+    FileExists(ExpandConstant('{app}\backend\run.py')) or
+    DirExists(ExpandConstant('{app}\.venv')) or
+    FileExists(ExpandConstant('{app}\LaptopCCTV.url'));
+
+  if not HasPrevious then
+  begin
+    CleanUpgradeChosen := 0;
+    Result := False;
+    Exit;
+  end;
+
+  if CmdLineParamExists('/CLEAN') or CmdLineParamExists('/CLEANUPGRADE') then
+  begin
+    CleanUpgradeChosen := 1;
+    Result := True;
+    Exit;
+  end;
+
+  if WizardSilent then
+  begin
+    // Silent upgrades keep the existing program files unless /CLEAN is
+    // supplied, matching the documented behaviour.
+    CleanUpgradeChosen := 0;
+    Result := False;
+    Exit;
+  end;
+
+  Answer := MsgBox(
+    'A previous Lycandrone Server installation was found in:' + #13#10 +
+    ExpandConstant('{app}') + #13#10#13#10 +
+    'Remove the old program files and Python virtual environment for a clean reinstall?' + #13#10#13#10 +
+    'Your data in C:\ProgramData\LaptopCCTV (database, recordings and settings) is kept, and a new setup token is generated if needed.',
+    mbConfirmation, MB_YESNO or MB_DEFBUTTON1);
+
+  if Answer = IDYES then
+  begin
+    CleanUpgradeChosen := 1;
+    Result := True;
+  end
+  else
+  begin
+    CleanUpgradeChosen := 0;
+    Result := False;
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  // Stop the old service before replacing files in .venv or the app
+  // directory, then wait for it to release its file locks.
+  StopAndRemoveService();
+
+  if ShouldCleanUpgrade() then
+  begin
+    RemovePreviousProgramFiles();
+  end;
+
   NeedsRestart := False;
   Result := '';
 end;

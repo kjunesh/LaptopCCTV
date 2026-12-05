@@ -174,21 +174,40 @@ If the token is lost before setup completes, run the command above (or delete
 the token file and restart the service) to generate a new one. After a user
 exists, the token is invalid and the setup API returns `409`.
 
-## Upgrades
+## Upgrades and clean reinstalls
 
-The installer is designed to upgrade in place:
+The installer upgrades in place by default:
 
 1. Back up `C:\ProgramData\LaptopCCTV` (database, recordings, snapshots,
    config).
 2. Stop the service (`.\service\stop_service.bat`).
 3. Run the new installer. It stops/removes the old service registration,
-   replaces application files, reinstalls dependencies if needed, and starts
-   the service again.
+   replaces application files, reinstalls dependencies, and starts the service
+   again.
 4. Verify the dashboard and settings after the upgrade.
 
 Existing `config\config.json` and the data directory are preserved. Database
 schema changes are applied automatically at startup; this release creates any
 missing tables but does not perform destructive migrations.
+
+If a previous installation is detected, the interactive installer asks whether
+to **remove the old program files and virtual environment for a clean
+reinstall**. Choosing **Yes** deletes `{app}\.venv`, `backend`, `frontend`,
+`service`, `docs`, `installer`, `logs` and `temp` before copying the new files.
+`config\config.json` and `C:\ProgramData\LaptopCCTV` are always kept, so the
+database, recordings and settings survive. Silent installs keep the existing
+files unless you pass `/CLEAN`:
+
+```powershell
+Lycandrone-Server-Setup-3.0.0.exe /VERYSILENT /CLEAN
+```
+
+The setup token is only valid until the first administrator exists. On startup
+a leftover token from an interrupted setup is deleted once a user exists, and
+the setup page validates any token cached by the browser before reusing it.
+That means a reinstall never submits an old token and reports *invalid setup
+token*; the installer opens `/login` when an account already exists and
+`/setup` (with the current token) only when first-run setup is still needed.
 
 ## Uninstall
 

@@ -335,18 +335,62 @@ function Write-DashboardShortcut {
     Write-Utf8NoBom -Path (Join-Path $InstallDir "LaptopCCTV.url") -Content (($lines -join "`r`n") + "`r`n")
 }
 
+function Get-SetupRequired {
+    param([string]$BaseUrl)
+    try {
+        $response = Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/api/setup/info" -TimeoutSec 5
+        if ($response.StatusCode -eq 200) {
+            $info = $response.Content | ConvertFrom-Json
+            if ($null -ne $info.setup_required) {
+                return [bool]$info.setup_required
+            }
+        }
+    } catch {
+        Write-Log "Could not read the server setup state: $($_.Exception.Message)" "WARN"
+    }
+    return $null
+}
+
 function Show-SetupInformation {
     $tokenPath = Join-Path $script:EffectiveDataDir "config\setup_token.txt"
-    $token = ""
-    if (Test-Path -LiteralPath $tokenPath) {
-        $token = (Get-Content -LiteralPath $tokenPath -Raw).Trim()
+    # Decide from the running server, not from the token file.  A stale token
+    # left by an earlier install used to send users to /setup and produce an
+    # "invalid setup token" error even though an administrator already existed.
+    $setupRequired = Get-SetupRequired -BaseUrl $script:BaseUrl
+    if ($null -eq $setupRequired) {
+        $setupRequired = Test-Path -LiteralPath $tokenPath
     }
-    $target = if ($token) { "$($script:BaseUrl)/setup" } else { "$($script:BaseUrl)/login" }
+
+    $token = ""
+    if ($setupRequired) {
+        # /api/setup/info creates the token eagerly when setup is required.
+        if (Test-Path -LiteralPath $tokenPath) {
+            $token = (Get-Content -LiteralPath $tokenPath -Raw).Trim()
+        }
+    } elseif (Test-Path -LiteralPath $tokenPath) {
+        # Setup is already complete.  Remove a leftover token so it cannot be
+        # shown or reused after a reinstall.
+        Remove-Item -LiteralPath $tokenPath -Force -ErrorAction SilentlyContinue
+        Write-Log "Removed stale setup token from a previous installation"
+    }
+
+    if (-not $setupRequired) {
+        $target = "$($script:BaseUrl)/login"
+    } elseif ($token) {
+        $target = "$($script:BaseUrl)/setup"
+    } else {
+        # The server is reachable but no token could be read.  Do not send the
+        # user to a wizard that cannot validate them.
+        $target = "$($script:BaseUrl)/login"
+        Write-Log "Setup is required but the token file is missing; open /setup after checking $tokenPath" "WARN"
+    }
+
     $infoPath = Join-Path $script:EffectiveDataDir "install-info.txt"
     $info = @(
         "Lycandrone Server",
         "Dashboard: $($script:BaseUrl)/",
         "Setup wizard: $target",
+        "Setup required: $setupRequired",
         "Setup token file: $tokenPath",
         "Service name: $ServiceName",
         "Installed: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
@@ -360,7 +404,7 @@ function Show-SetupInformation {
 
     $message = "Lycandrone Server is installed and running.`r`n`r`n"
     $message += "Dashboard: $($script:BaseUrl)/`r`n"
-    if ($token) {
+    if ($setupRequired -and $token) {
         $message += "`r`nFirst-run setup token:`r`n$token`r`n`r`n"
         $message += "The setup wizard will open in your browser. Keep this token private.`r`n"
     } else {
