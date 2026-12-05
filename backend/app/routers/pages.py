@@ -110,7 +110,7 @@ def setup_page(request: Request):
     token_file = str(services.paths.setup_token_file)
     return _templates(request).TemplateResponse(
         request,
-        "setup.html",
+        "setup-wizard.html",
         {
             "version": services.version,
             "token_path": token_file,

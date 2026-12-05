@@ -437,6 +437,21 @@ export async function init(ctx) {
         </div>
 
         <div class="panel side-panel">
+          <div class="side-panel-title"><span>Camera resources</span><span class="badge-soft muted" id="cameraResourceBadge">—</span></div>
+          <div class="status-list" id="cameraResourceList">
+            <div class="status-row">
+              <div class="icon"><i class="bi bi-cpu"></i></div>
+              <div class="text"><div class="label">Capture resources</div><div class="value">Collecting…</div></div>
+            </div>
+          </div>
+          <div class="status-row mt-2">
+            <div class="icon" id="aiModelIcon"><i class="bi bi-robot"></i></div>
+            <div class="text"><div class="label">AI detection</div><div class="value" id="aiModelValue">—</div></div>
+            <span class="badge-soft muted" id="aiModelBadge">—</span>
+          </div>
+        </div>
+
+        <div class="panel side-panel">
           <div class="side-panel-title"><span>Primary motion detection</span><span class="badge-soft muted" id="motionBadge">—</span></div>
           <div class="motion-meter">
             <div class="track"><div class="fill" id="motionFill"></div></div>
@@ -693,7 +708,15 @@ export async function init(ctx) {
     if (talking) return;
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({\n        audio: {\n          channelCount: 1,\n          sampleRate: 48000,\n          echoCancellation: true,\n          noiseSuppression: true,\n          autoGainControl: true,\n        },\n      });
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          sampleRate: 48000,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
     } catch (error) {
       ctx.toast("Microphone permission is required to talk.", "danger");
       return;
@@ -706,12 +729,14 @@ export async function init(ctx) {
     }
     const context = new AudioCtor({ sampleRate: 48000 });
     const source = context.createMediaStreamSource(stream);
-    const talkGain = context.createGain();
     const talkFilter = context.createBiquadFilter();
     talkFilter.type = "highpass";
     talkFilter.frequency.value = 120;
     const talkGain = context.createGain();
     talkGain.gain.value = 1.8;
+    const processor = context.createScriptProcessor(4096, 1, 1);
+    const silent = context.createGain();
+    silent.gain.value = 0;
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const socket = new WebSocket(`${protocol}//${window.location.host}/ws/talk`);
     socket.binaryType = "arraybuffer";
@@ -728,7 +753,10 @@ export async function init(ctx) {
       source.connect(talkFilter);
       talkFilter.connect(talkGain);
       talkGain.connect(processor);
-      processor.connect(context.destination);
+      // A script processor must reach a destination to run; route through a
+      // muted gain so the local microphone is not played back to the speakers.
+      processor.connect(silent);
+      silent.connect(context.destination);
       talkStream = stream;
       talkContext = context;
       talkProcessor = processor;
@@ -988,6 +1016,72 @@ export async function init(ctx) {
     else if (primaryFeed.enabled && primaryFeed.renderedOnce) primaryFeed.setStreamState("ok", "Live");
   }
 
+  function renderCameraResources(metrics) {
+    const container = byId("cameraResourceList");
+    if (!container) return;
+    const summary = metrics || {};
+    const cameras = Array.isArray(summary.cameras) ? summary.cameras : [];
+    const online = Number(summary.online || 0);
+    const total = Number(summary.camera_count ?? cameras.length);
+    setBadge(
+      byId("cameraResourceBadge"),
+      summary.offline ? "warning" : cameras.length ? "ok" : "muted",
+      cameras.length ? `${online}/${total} online` : "No cameras"
+    );
+    if (!cameras.length) {
+      container.innerHTML = `<div class="status-row">
+        <div class="icon"><i class="bi bi-cpu"></i></div>
+        <div class="text"><div class="label">Capture resources</div><div class="value">No cameras configured</div></div>
+      </div>`;
+      return;
+    }
+    const totalCpu = Number(summary.cpu_percent_total || 0);
+    const totalMemory = Number(summary.memory_bytes_total || 0);
+    container.innerHTML = [
+      `<div class="status-row">
+        <div class="icon"><i class="bi bi-cpu"></i></div>
+        <div class="text"><div class="label">Capture total</div><div class="value">CPU ${totalCpu.toFixed(1)}% · ${ctx.esc(ctx.formatBytes(totalMemory))}</div></div>
+      </div>`,
+      ...cameras.map((cam) => {
+        const resources = cam.resources || {};
+        const errors = cam.errors || {};
+        const cpu = Number(resources.cpu_percent || 0);
+        const memory = resources.memory_human || ctx.formatBytes(Number(resources.memory_bytes || 0));
+        const errorCount = Number(errors.count || 0);
+        const tone = cam.online ? "ok" : "danger";
+        return `<div class="status-row" title="${ctx.esc(cam.error || "")}">
+          <div class="icon"><i class="bi bi-cpu"></i></div>
+          <div class="text"><div class="label">${ctx.esc(cam.name || cam.id || "Camera")}</div><div class="value">CPU ${cpu.toFixed(1)}% · ${ctx.esc(memory)}${errorCount ? ` · ${errorCount} err` : ""}</div></div>
+          <span class="badge-soft ${tone}">${cam.online ? "Live" : "Off"}</span>
+        </div>`;
+      }),
+    ].join("");
+  }
+
+  function renderAiStatus(ai) {
+    const value = byId("aiModelValue");
+    const badge = byId("aiModelBadge");
+    const icon = byId("aiModelIcon");
+    if (!value || !badge) return;
+    const status = ai || {};
+    const loaded = Array.isArray(status.loaded) ? status.loaded : [];
+    const enabled = Boolean(status.enabled);
+    if (!enabled) {
+      value.textContent = status.onnxruntime ? "Initializing" : "ONNX Runtime not installed";
+    } else if (!loaded.length) {
+      value.textContent = "No models loaded";
+    } else {
+      value.textContent = loaded.slice(0, 3).join(", ") + (loaded.length > 3 ? ` +${loaded.length - 3}` : "");
+    }
+    setBadge(badge, enabled ? (loaded.length ? "ok" : "warning") : "muted", enabled ? (loaded.length ? "Ready" : "Idle") : "Off");
+    if (icon) icon.className = enabled && loaded.length ? "icon ok" : "icon";
+    if (status.last_error) {
+      value.title = status.last_error;
+    } else {
+      value.removeAttribute("title");
+    }
+  }
+
   async function refreshStatus() {
     try {
       const status = await ctx.api("/api/status");
@@ -997,6 +1091,8 @@ export async function init(ctx) {
           ? [status.camera]
           : [];
       applyCameras(cameras);
+      renderCameraResources(status.camera_metrics || {});
+      renderAiStatus(status.ai || {});
       const primary = cameras.find((camera) => camera.camera_id === "primary") || status.camera || {};
       const audio = status.audio || {};
       const recording = status.recording || {};

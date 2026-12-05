@@ -1,10 +1,7 @@
 // Setup Wizard for Lycandrone v3 - Multi-step configuration wizard
-// Uses Alpine.js for reactivity
+// Uses a plain global store so the first-run page works fully offline.
 
-document.addEventListener('DOMContentLoaded', () => {
-  // Initialize Alpine store for wizard state
-  document.addEventListener('alpine:init', () => {
-    Alpine.store('wizard', {
+const wizard = {
       currentStep: 1,
       totalSteps: 11,
       stepData: {},
@@ -12,6 +9,7 @@ document.addEventListener('DOMContentLoaded', () => {
       selectedCameras: [],
       cameraConfigs: {},
       isLoading: false,
+      setupToken: sessionStorage.getItem('setup_token') || '',
 
       // Step info
       steps: {
@@ -29,14 +27,42 @@ document.addEventListener('DOMContentLoaded', () => {
       },
 
       // Navigation
-      next() {
+      async next() {
         if (this.currentStep < this.totalSteps) {
-          if (this.validateStep(this.currentStep)) {
-            this.saveStepData(this.currentStep);
-            this.currentStep++;
-            this.updateUI();
+          if (!this.validateStep(this.currentStep)) return;
+          this.saveStepData(this.currentStep);
+          try {
+            await this.submitStep(this.currentStep);
+          } catch (e) {
+            this.showAlert(e.message);
+            return;
           }
+          this.currentStep++;
+          this.updateUI();
         }
+      },
+
+      async submitStep(step) {
+        if (step === 2) {
+          const tokenInput = document.getElementById('token');
+          if (tokenInput) this.setupToken = tokenInput.value.trim();
+        }
+        if (!this.setupToken) {
+          // The welcome step runs before the token is entered.
+          if (step === 1) return;
+          throw new Error('Setup token is required');
+        }
+        if (step === 2) {
+          // The server expects the welcome step before the admin step.
+          await this.api('/wizard/step', {
+            method: 'POST',
+            body: JSON.stringify({ step: 1, data: this.stepData[1] || {} }),
+          });
+        }
+        await this.api('/wizard/step', {
+          method: 'POST',
+          body: JSON.stringify({ step, data: this.stepData[step] || {} }),
+        });
       },
 
       prev() {
@@ -77,6 +103,8 @@ document.addEventListener('DOMContentLoaded', () => {
           this.showAlert('Password must contain letters and numbers'); return false;
         }
         if (password !== confirm) { this.showAlert('Passwords do not match'); return false; }
+        this.setupToken = token.trim();
+        sessionStorage.setItem('setup_token', this.setupToken);
         return true;
       },
 
@@ -115,6 +143,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const form = document.getElementById(`step${step}`).querySelector('form');
         if (form) {
           this.stepData[step] = Object.fromEntries(new FormData(form).entries());
+          // FormData omits unchecked boxes, which makes "unchecked" and
+          // "never shown" indistinguishable. Send an explicit boolean for
+          // every checkbox so the server can apply the user's choice.
+          form.querySelectorAll('input[type="checkbox"][name]').forEach(box => {
+            this.stepData[step][box.name] = box.checked;
+          });
         } else {
           this.stepData[step] = {};
         }
@@ -192,7 +226,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
         if (token) headers['Authorization'] = `Bearer ${token}`;
 
-        const res = await fetch(`/api/v3${endpoint}`, {
+        let url = `/api/v3${endpoint}`;
+        if (endpoint.startsWith('/wizard/') && this.setupToken) {
+          url += (url.includes('?') ? '&' : '?') + `token=${encodeURIComponent(this.setupToken)}`;
+        }
+
+        const res = await fetch(url, {
           ...options,
           headers,
           credentials: 'include',
@@ -213,8 +252,13 @@ document.addEventListener('DOMContentLoaded', () => {
         const status = document.getElementById('discoveryStatus');
         status.textContent = 'Discovering local cameras...';
         try {
-          const res = await this.api('/cameras/discover/local');
-          this.discoveredCameras = res.cameras.map(c => ({ ...c, source: 'local' }));
+          const res = await this.api('/wizard/cameras/discover/local');
+          this.discoveredCameras = res.cameras.map(c => ({
+            ...c,
+            type: c.type || 'local',
+            source: String(c.source ?? '0'),
+            backend: c.backend || 'auto',
+          }));
           this.renderDiscovered();
         } catch (e) {
           status.textContent = `Local discovery failed: ${e.message}`;
@@ -225,7 +269,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const status = document.getElementById('discoveryStatus');
         status.textContent = 'Discovering ONVIF cameras (this may take 10-30 seconds)...';
         try {
-          const res = await this.api('/cameras/discover/onvif', { method: 'GET' });
+          const res = await this.api('/wizard/cameras/discover/onvif', { method: 'GET' });
           const onvifCams = res.cameras.map(c => ({
             id: `onvif_${c.address.replace(/\./g, '_')}`,
             name: c.name,
@@ -246,7 +290,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const container = document.getElementById('discoveredCameras');
         container.innerHTML = this.discoveredCameras.map(c => `
           <div class="col-md-6 col-lg-4">
-            <div class="camera-card p-3" data-cam-id="${c.id}" onclick="Alpine.store('wizard').toggleCamera('${c.id}')">
+            <div class="camera-card p-3" data-cam-id="${c.id}" role="button" tabindex="0">
               <div class="d-flex align-items-center gap-3">
                 <i class="bi bi-camera-video fs-1 text-primary"></i>
                 <div class="flex-grow-1">
@@ -300,7 +344,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Test the camera
         try {
-          const res = await this.api('/cameras/test', {
+          const res = await this.api('/wizard/cameras/test', {
             method: 'POST',
             body: JSON.stringify({ type, source, backend }),
           });
@@ -511,9 +555,15 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('btnFinish').innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Applying...';
 
         try {
-          // Submit all steps
+          if (!this.setupToken) {
+            const tokenInput = document.getElementById('token');
+            if (tokenInput) this.setupToken = tokenInput.value.trim();
+          }
+          // Submit every step (re-submission is allowed) so the server has
+          // the full configuration before applying it.
           for (let i = 1; i <= this.totalSteps; i++) {
             if (!this.stepData[i]) this.saveStepData(i);
+            await this.submitStep(i);
           }
 
           const res = await this.api('/wizard/complete', { method: 'POST' });
@@ -529,12 +579,17 @@ document.addEventListener('DOMContentLoaded', () => {
           document.getElementById('btnFinish').innerHTML = '<i class="bi bi-check-circle me-1"></i> Apply & Start Server';
         }
       },
-    });
-  });
+};
 
-  // Initialize Alpine
-  if (typeof Alpine !== 'undefined') {
-    Alpine.start();
+window.wizardState = wizard;
+
+document.addEventListener('DOMContentLoaded', () => {
+  // Restore the setup token after a reload so the user does not have to
+  // retrieve it from disk again (it expires when the wizard completes).
+  const tokenInput = document.getElementById('token');
+  const savedToken = sessionStorage.getItem('setup_token');
+  if (tokenInput && savedToken && !tokenInput.value) {
+    tokenInput.value = savedToken;
   }
 
   // Password strength meter
@@ -653,40 +708,57 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
+  // Camera card selection (event delegation keeps CSP happy and survives
+  // re-rendering the discovered-camera list).
+  const discoveredContainer = document.getElementById('discoveredCameras');
+  if (discoveredContainer) {
+    discoveredContainer.addEventListener('click', event => {
+      const card = event.target.closest('[data-cam-id]');
+      if (card) wizard.toggleCamera(card.dataset.camId);
+    });
+    discoveredContainer.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      const card = event.target.closest('[data-cam-id]');
+      if (!card) return;
+      event.preventDefault();
+      wizard.toggleCamera(card.dataset.camId);
+    });
+  }
+
   // Camera discovery buttons
   const btnDiscoverLocal = document.getElementById('btnDiscoverLocal');
   if (btnDiscoverLocal) {
-    btnDiscoverLocal.addEventListener('click', () => Alpine.store('wizard').discoverLocal());
+    btnDiscoverLocal.addEventListener('click', () => wizard.discoverLocal());
   }
   const btnDiscoverOnvif = document.getElementById('btnDiscoverOnvif');
   if (btnDiscoverOnvif) {
-    btnDiscoverOnvif.addEventListener('click', () => Alpine.store('wizard').discoverOnvif());
+    btnDiscoverOnvif.addEventListener('click', () => wizard.discoverOnvif());
   }
   const btnAddManual = document.getElementById('btnAddManual');
   if (btnAddManual) {
-    btnAddManual.addEventListener('click', () => Alpine.store('wizard').showManualForm());
+    btnAddManual.addEventListener('click', () => wizard.showManualForm());
   }
   const btnAddManualCamera = document.getElementById('btnAddManualCamera');
   if (btnAddManualCamera) {
-    btnAddManualCamera.addEventListener('click', () => Alpine.store('wizard').addManualCamera());
+    btnAddManualCamera.addEventListener('click', () => wizard.addManualCamera());
   }
 
   // Navigation buttons
-  document.getElementById('btnNext')?.addEventListener('click', () => Alpine.store('wizard').next());
-  document.getElementById('btnPrev')?.addEventListener('click', () => Alpine.store('wizard').prev());
-  document.getElementById('btnFinish')?.addEventListener('click', () => Alpine.store('wizard').finish());
+  document.getElementById('btnNext')?.addEventListener('click', () => wizard.next());
+  document.getElementById('btnPrev')?.addEventListener('click', () => wizard.prev());
+  document.getElementById('btnFinish')?.addEventListener('click', () => wizard.finish());
 
   // Save camera configs on change
   document.addEventListener('change', e => {
     if (e.target.matches('[data-cam]')) {
       const camId = e.target.dataset.cam;
-      if (!Alpine.store('wizard').cameraConfigs[camId]) {
-        Alpine.store('wizard').cameraConfigs[camId] = {};
+      if (!wizard.cameraConfigs[camId]) {
+        wizard.cameraConfigs[camId] = {};
       }
       if (e.target.type === 'checkbox') {
-        Alpine.store('wizard').cameraConfigs[camId][e.target.name] = e.target.checked;
+        wizard.cameraConfigs[camId][e.target.name] = e.target.checked;
       } else {
-        Alpine.store('wizard').cameraConfigs[camId][e.target.name] = e.target.value;
+        wizard.cameraConfigs[camId][e.target.name] = e.target.value;
       }
     }
   });

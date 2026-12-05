@@ -19,6 +19,43 @@ LOG = logging.getLogger("laptopcctv.api.system")
 router = APIRouter(tags=["system"])
 
 
+def _camera_metrics(services) -> dict[str, Any]:  # type: ignore[no-untyped-def]
+    """Collect per-camera resource metrics without breaking status endpoints."""
+
+    try:
+        return services.multi_cam.resource_summary()
+    except Exception:
+        LOG.exception("Failed to collect per-camera resource metrics")
+        return {
+            "camera_count": 0,
+            "online": 0,
+            "offline": 0,
+            "cpu_percent_total": 0.0,
+            "memory_bytes_total": 0,
+            "cameras": [],
+            "error": "Metrics unavailable",
+        }
+
+
+def _ai_status(services) -> dict[str, Any]:  # type: ignore[no-untyped-def]
+    """Collect AI model status without breaking status endpoints."""
+
+    try:
+        return services.ai_detection.status()
+    except Exception:
+        LOG.exception("Failed to collect AI detection status")
+        return {
+            "enabled": False,
+            "onnxruntime": False,
+            "loaded": [],
+            "model_count": 0,
+            "models": [],
+            "files": [],
+            "architectures": [],
+            "last_error": "Status unavailable",
+        }
+
+
 def _recording_totals(services) -> dict[str, Any]:  # type: ignore[no-untyped-def]
     with services.db.session() as db:
         count = int(db.scalar(select(func.count(Recording.id))) or 0)
@@ -77,6 +114,8 @@ def status(request: Request, _user: AuthContext = Depends(get_current_user)) -> 
         "alerts": alerts,
         "disk": disk,
         "recordings": totals,
+        "camera_metrics": _camera_metrics(services),
+        "ai": _ai_status(services),
         "network": {
             "lan_url": network.get("lan_url"),
             "public_ip": network.get("public_ip", {}).get("ip"),
@@ -115,6 +154,8 @@ def system_info(
         "server_time": iso_utc(utcnow()),
         "uptime_human": format_duration(services.uptime_seconds),
     }
+    info["camera_metrics"] = _camera_metrics(services)
+    info["ai"] = _ai_status(services)
     return info
 
 

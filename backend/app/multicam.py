@@ -7,6 +7,7 @@ and the first-run setup wizard.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 import uuid
@@ -33,13 +34,51 @@ from .camera_devices import enumerate_camera_devices, available_camera_indices
 from .motion import MotionDetector, MotionSettings
 from .settings_store import (
     CameraSettings,
+    CloudBackupSettings,
     RuntimeSettings,
     SettingsStore,
+    WebhookSettings,
     default_settings,
 )
 from .utils import get_lan_ip, parse_camera_source, utcnow
 
 LOG = logging.getLogger("laptopcctv.multicam")
+
+
+def _as_int(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _as_float(value: Any, default: float) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _camera_name(value: Any, fallback: str) -> str:
+    """Coerce a discovered/config name into a name CameraSettings accepts."""
+
+    text = re.sub(r"[^A-Za-z0-9 _.\-()]", "", str(value or "")).strip()
+    return (text or fallback)[:60]
+
+
+def _checked(data: dict[str, Any], key: str) -> bool:
+    """Return whether a form checkbox was checked.
+
+    ``FormData`` omits unchecked boxes entirely, so a missing key means false.
+    JSON callers may send real booleans or strings such as ``"on"``.
+    """
+
+    if key not in data:
+        return False
+    value = data.get(key)
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() not in {"", "0", "false", "off", "no", "none"}
 
 
 @dataclass
@@ -109,6 +148,7 @@ class MultiCameraManager:
         self._discovery_stop = threading.Event()
         self._health_check_thread: Optional[threading.Thread] = None
         self._health_stop = threading.Event()
+        self._restart_state: dict[str, tuple[float, float]] = {}
 
         self._init_default_profiles()
         self._load_from_settings()
@@ -265,8 +305,12 @@ class MultiCameraManager:
     def stop_all(self) -> None:
         with self._lock:
             for cam in self._cameras.values():
-                cam.stop()
+                try:
+                    cam.stop()
+                except Exception:
+                    LOG.exception("Failed to stop camera %s", cam.info.id)
             self._started = False
+            self._restart_state.clear()
         self._stop_health_check()
 
     def add_camera(
@@ -374,10 +418,62 @@ class MultiCameraManager:
         with self._lock:
             statuses: list[dict] = []
             for cam_id, cam in self._cameras.items():
-                status = cam.status()
+                try:
+                    status = cam.status()
+                except Exception:
+                    LOG.exception("Failed to read status for camera %s", cam_id)
+                    status = {
+                        "camera_id": cam_id,
+                        "online": False,
+                        "running": False,
+                        "error": "Status unavailable",
+                    }
                 status["id"] = cam_id
                 statuses.append(status)
             return statuses
+
+    def get_all_metrics(self, include_history: bool = False) -> list[dict]:
+        """Return per-camera resource metrics for dashboards and monitoring."""
+
+        metrics: list[dict] = []
+        for status in self.get_all_status():
+            resources = status.get("resources", {})
+            item = {
+                "id": status.get("id"),
+                "camera_id": status.get("id"),
+                "name": status.get("name", status.get("id")),
+                "online": bool(status.get("online")),
+                "enabled": bool(status.get("enabled", True)),
+                "fps": status.get("fps", 0.0),
+                "fps_target": status.get("fps_target", 0),
+                "frames_read": status.get("frames_read", 0),
+                "reconnects": status.get("reconnects", 0),
+                "last_frame_age_s": status.get("last_frame_age_s"),
+                "error": status.get("error", ""),
+                "resources": resources,
+                "errors": status.get("errors", {}),
+            }
+            if include_history:
+                cam = self.get_camera(str(item["id"]))
+                item["history"] = cam.metrics_history() if cam is not None else []
+            metrics.append(item)
+        return metrics
+
+    def resource_summary(self) -> dict:
+        metrics = self.get_all_metrics()
+        return {
+            "camera_count": len(metrics),
+            "online": sum(1 for item in metrics if item["online"]),
+            "offline": sum(1 for item in metrics if not item["online"]),
+            "cpu_percent_total": round(
+                sum(float(item["resources"].get("cpu_percent", 0.0) or 0.0) for item in metrics),
+                1,
+            ),
+            "memory_bytes_total": sum(
+                int(item["resources"].get("memory_bytes", 0) or 0) for item in metrics
+            ),
+            "cameras": metrics,
+        }
 
     def restart_camera(self, cam_id: str) -> bool:
         cam = self.get_camera(cam_id)
@@ -411,7 +507,11 @@ class MultiCameraManager:
 
     def discover_local_cameras(self, backend: str = "auto") -> list[CameraInfo]:
         label = backend.value if isinstance(backend, CameraBackend) else backend
-        devices, error = enumerate_camera_devices(label)
+        try:
+            devices, error = enumerate_camera_devices(label)
+        except Exception as exc:
+            LOG.exception("Local camera discovery failed")
+            return []
         if error:
             LOG.warning("Local camera discovery: %s", error)
 
@@ -443,13 +543,21 @@ class MultiCameraManager:
             return devices
 
         wsd = WSDiscovery()
-        wsd.start()
         try:
-            services = wsd.searchServices(
-                types=[QName("http://www.onvif.org/ver10/device/wsdl", "Device")],
-                scopes=None,
-                timeout=timeout
-            )
+            wsd.start()
+        except Exception as exc:
+            LOG.exception("Could not start ONVIF discovery: %s", exc)
+            return devices
+        try:
+            try:
+                services = wsd.searchServices(
+                    types=[QName("http://www.onvif.org/ver10/device/wsdl", "Device")],
+                    scopes=None,
+                    timeout=timeout
+                )
+            except Exception as exc:
+                LOG.exception("ONVIF WS-Discovery search failed: %s", exc)
+                return devices
             for service in services:
                 xaddr = service.getXAddrs()[0] if service.getXAddrs() else ""
                 try:
@@ -487,12 +595,23 @@ class MultiCameraManager:
                 except Exception as exc:
                     LOG.debug("Failed to query ONVIF device %s: %s", xaddr, exc)
         finally:
-            wsd.stop()
+            try:
+                wsd.stop()
+            except Exception:
+                LOG.debug("ONVIF discovery shutdown failed", exc_info=True)
 
         return devices
 
     def test_camera_source(self, type: CameraType, source: str, backend: CameraBackend = CameraBackend.AUTO) -> dict:
-        """Test a camera source and return status."""
+        """Test a camera source and return status.
+
+        The temporary source is always released, including when opening the
+        device or reading the test frame raises an exception.
+        """
+
+        if type not in (CameraType.LOCAL, CameraType.IP):
+            return {"ok": False, "error": "Unsupported camera type for testing"}
+
         if type == CameraType.LOCAL:
             try:
                 idx = parse_camera_source(source)
@@ -503,30 +622,34 @@ class MultiCameraManager:
             except Exception as exc:
                 return {"ok": False, "error": str(exc)}
 
-            info = CameraInfo(
-                id="test", name="Test Camera", type=type, source=source, backend=backend
-            )
-            settings = CameraSettings(source=source, backend=backend.value)
-            motion = MotionSettings()
-            test_cam = create_camera_source(info, settings, motion)
+        info = CameraInfo(
+            id="test",
+            name="Test IP Camera" if type == CameraType.IP else "Test Camera",
+            type=type,
+            source=source,
+            backend=backend,
+        )
+        settings = CameraSettings(source=source, backend=backend.value)
+        test_cam = None
+        try:
+            test_cam = create_camera_source(info, settings, MotionSettings())
             if test_cam._open_capture():
-                test_cam.stop()
-                return {"ok": True, "message": "Camera opened successfully"}
+                message = (
+                    "RTSP/HTTP stream opened successfully"
+                    if type == CameraType.IP
+                    else "Camera opened successfully"
+                )
+                return {"ok": True, "message": message}
             return {"ok": False, "error": test_cam._error or "Failed to open"}
-
-        elif type == CameraType.IP:
-            info = CameraInfo(
-                id="test", name="Test IP Camera", type=type, source=source, backend=backend
-            )
-            settings = CameraSettings(source=source, backend=backend.value)
-            motion = MotionSettings()
-            test_cam = create_camera_source(info, settings, motion)
-            if test_cam._open_capture():
-                test_cam.stop()
-                return {"ok": True, "message": "RTSP/HTTP stream opened successfully"}
-            return {"ok": False, "error": test_cam._error or "Failed to open stream"}
-
-        return {"ok": False, "error": "Unsupported camera type for testing"}
+        except Exception as exc:
+            LOG.exception("Camera source test failed for %s", source)
+            return {"ok": False, "error": str(exc)}
+        finally:
+            if test_cam is not None:
+                try:
+                    test_cam.stop()
+                except Exception:
+                    LOG.debug("Failed to release test camera", exc_info=True)
 
     def _persist_camera(self, cam_id: str, info: CameraInfo, settings: CameraSettings) -> None:
         runtime = self._settings_store.get()
@@ -565,11 +688,30 @@ class MultiCameraManager:
             if self._health_stop.is_set():
                 break
             with self._lock:
-                for cam_id, cam in self._cameras.items():
+                cameras = list(self._cameras.items())
+            now = time.monotonic()
+            for cam_id, cam in cameras:
+                try:
                     status = cam.status()
-                    if not status.get("online") and cam.info.enabled:
-                        LOG.warning("Camera %s is offline, attempting restart", cam_id)
-                        cam.restart()
+                except Exception:
+                    LOG.exception("Health check failed for camera %s", cam_id)
+                    continue
+                if status.get("online") or not cam.info.enabled:
+                    self._restart_state.pop(cam_id, None)
+                    continue
+                last_attempt, delay = self._restart_state.get(cam_id, (0.0, 30.0))
+                if now - last_attempt < delay:
+                    continue
+                LOG.warning(
+                    "Camera %s is offline; restart attempt (next retry in %.0fs)",
+                    cam_id,
+                    min(delay * 2, 300.0),
+                )
+                try:
+                    cam.restart()
+                except Exception:
+                    LOG.exception("Failed to restart camera %s", cam_id)
+                self._restart_state[cam_id] = (now, min(delay * 2, 300.0))
 
     def get_groups(self) -> list[CameraGroup]:
         return list(self._groups.values())
@@ -705,8 +847,12 @@ class SetupWizard:
         return steps.get(step, {"title": "Unknown", "description": ""})
 
     def submit_step(self, step: int, data: dict) -> dict:
-        if step != self._step + 1:
-            return {"ok": False, "error": f"Expected step {self._step + 1}, got {step}"}
+        if not isinstance(data, dict):
+            return {"ok": False, "error": "Step data must be an object"}
+        if step < 1 or step > self._total_steps:
+            return {"ok": False, "error": f"Invalid step {step}"}
+        if step > self._step + 1:
+            return {"ok": False, "error": f"Complete step {self._step + 1} first"}
 
         validators = {
             2: self._validate_admin,
@@ -724,8 +870,10 @@ class SetupWizard:
             if not result.get("ok"):
                 return result
 
+        # Allow re-submitting earlier steps (for example after a page reload)
+        # without moving the wizard backwards.
         self._data[step] = data
-        self._step = step
+        self._step = max(self._step, step)
         return {"ok": True, "step": self._step, "progress": self.progress}
 
     def _validate_admin(self, data: dict) -> dict:
@@ -740,8 +888,11 @@ class SetupWizard:
         return {"ok": True}
 
     def _validate_network(self, data: dict) -> dict:
-        port = data.get("port", 8080)
-        if not isinstance(port, int) or port < 1 or port > 65535:
+        try:
+            port = int(data.get("port", 8080))
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Invalid port number"}
+        if port < 1 or port > 65535:
             return {"ok": False, "error": "Invalid port number"}
         return {"ok": True}
 
@@ -760,14 +911,17 @@ class SetupWizard:
         return {"ok": True}
 
     def _validate_recording(self, data: dict) -> dict:
-        mode = data.get("mode", "motion")
+        mode = data.get("rec_mode", data.get("mode", "motion"))
         if mode not in ("off", "motion", "continuous"):
             return {"ok": False, "error": "Invalid recording mode"}
         return {"ok": True}
 
     def _validate_motion(self, data: dict) -> dict:
-        sensitivity = data.get("sensitivity", 50)
-        if not isinstance(sensitivity, int) or sensitivity < 1 or sensitivity > 100:
+        try:
+            sensitivity = int(data.get("motion_sensitivity", data.get("sensitivity", 50)))
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Sensitivity must be 1-100"}
+        if sensitivity < 1 or sensitivity > 100:
             return {"ok": False, "error": "Sensitivity must be 1-100"}
         return {"ok": True}
 
@@ -782,18 +936,18 @@ class SetupWizard:
             return {"ok": False, "error": "Not all steps completed"}
 
         try:
-            self._apply_all_settings()
+            user = self._apply_all_settings()
             self._completed = True
-            return {"ok": True, "redirect": "/dashboard"}
+            return {"ok": True, "redirect": "/dashboard", "user_id": user.id}
         except Exception as exc:
             LOG.exception("Setup wizard completion failed")
             return {"ok": False, "error": str(exc)}
 
-    def _apply_all_settings(self) -> None:
+    def _apply_all_settings(self) -> Any:
         admin_data = self._data.get(2, {})
-        network_data = self._data.get(3, {})
         camera_data = self._data.get(4, {})
-        camera_config = self._data.get(5, {})
+        camera_config = self._data.get(5, {}).get("configs", {})
+        audio_data = self._data.get(6, {})
         recording_data = self._data.get(7, {})
         motion_data = self._data.get(8, {})
         alerts_data = self._data.get(9, {})
@@ -801,35 +955,227 @@ class SetupWizard:
 
         if self._security is None:
             raise RuntimeError("Setup wizard requires the security service")
+        if not admin_data.get("username") or not admin_data.get("password"):
+            raise RuntimeError("Administrator account is incomplete")
 
-        self._security.create_user(
+        cameras = camera_data.get("cameras", [])
+        if not isinstance(cameras, list) or not cameras:
+            raise RuntimeError("At least one camera is required")
+
+        seen_sources: set[tuple[str, str]] = set()
+        for cam in cameras:
+            key = (str(cam.get("type", "local")), str(cam.get("source", "")))
+            if key in seen_sources:
+                raise RuntimeError(f"Duplicate camera source: {key[0]}:{key[1]}")
+            seen_sources.add(key)
+
+        ai_enabled_default = _checked(motion_data, "ai_enabled")
+        ai_model_default = str(motion_data.get("ai_model") or "yolov8n")
+
+        # Validate every camera before adding any of them so a bad entry does
+        # not leave the wizard half-applied.
+        camera_settings: list[CameraSettings] = []
+        for index, cam in enumerate(cameras, start=1):
+            cfg = camera_config.get(cam.get("id"), {}) if isinstance(camera_config, dict) else {}
+            cam_type = str(cam.get("type", "local"))
+            if cam_type not in {"local", "ip", "virtual"}:
+                cam_type = "virtual" if cam_type == "composite" else "local"
+            settings = CameraSettings(
+                name=_camera_name(
+                    cfg.get("name") or cam.get("name"), f"Camera {index}"
+                ),
+                type=cam_type,
+                source=str(cam.get("source", "0")),
+                backend=str(cam.get("backend", "auto")),
+                width=_as_int(cfg.get("width"), _as_int(cam.get("width"), 1280)),
+                height=_as_int(cfg.get("height"), _as_int(cam.get("height"), 720)),
+                fps=_as_int(cfg.get("fps"), _as_int(cam.get("fps"), 15)),
+                stream_fps=_as_int(cfg.get("stream_fps"), 10),
+                jpeg_quality=_as_int(cfg.get("jpeg_quality"), 70),
+                low_stream_width=_as_int(cfg.get("low_stream_width"), 640),
+                recording_enabled=(
+                    _checked(cfg, "recording_enabled")
+                    if "recording_enabled" in cfg
+                    else True
+                ),
+                motion_enabled=(
+                    _checked(cfg, "motion_enabled") if "motion_enabled" in cfg else True
+                ),
+                ai_detection_enabled=(
+                    _checked(cfg, "ai_detection_enabled")
+                    if "ai_detection_enabled" in cfg
+                    else ai_enabled_default
+                ),
+                ai_model=ai_model_default,
+            )
+            camera_settings.append(settings)
+
+        # Add cameras before creating the admin user: if a camera fails, the
+        # one-time setup token stays valid and the wizard can be retried.
+        for settings in camera_settings:
+            self._multi_cam.add_camera(
+                name=settings.name,
+                type=CameraType(settings.type),
+                source=settings.source,
+                backend=CameraBackend(settings.backend),
+                settings=settings,
+            )
+
+        audio = {
+            "enabled": _checked(audio_data, "audio_enabled"),
+            "live_enabled": (
+                _checked(audio_data, "audio_live") if "audio_live" in audio_data else True
+            ),
+            "device": str(audio_data.get("audio_device", "")),
+            "gain_db": _as_float(audio_data.get("audio_gain"), 0.0),
+        }
+        recording = {
+            "mode": recording_data.get("rec_mode")
+            or recording_data.get("mode")
+            or "motion",
+            "fps": _as_int(
+                recording_data.get("rec_fps", recording_data.get("fps")), 12
+            ),
+            "segment_minutes": _as_int(
+                recording_data.get("segment_min", recording_data.get("segment_minutes")),
+                10,
+            ),
+            "retention_days": _as_int(recording_data.get("retention_days"), 14),
+            "event_retention_days": _as_int(
+                recording_data.get(
+                    "event_retention", recording_data.get("event_retention_days")
+                ),
+                90,
+            ),
+            "max_storage_gb": _as_float(
+                recording_data.get(
+                    "max_storage", recording_data.get("max_storage_gb")
+                ),
+                50.0,
+            ),
+            "directory": str(
+                recording_data.get("rec_dir", recording_data.get("directory", ""))
+            ),
+        }
+        motion = {
+            "enabled": (
+                _checked(motion_data, "motion_enabled")
+                if "motion_enabled" in motion_data
+                else True
+            ),
+            "sensitivity": _as_int(
+                motion_data.get("motion_sensitivity", motion_data.get("sensitivity")),
+                50,
+            ),
+            "min_area_percent": _as_float(
+                motion_data.get("min_area", motion_data.get("min_area_percent")),
+                0.6,
+            ),
+            "cooldown_seconds": _as_int(
+                motion_data.get("cooldown", motion_data.get("cooldown_seconds")), 10
+            ),
+            "post_roll_seconds": _as_int(
+                motion_data.get("post_roll", motion_data.get("post_roll_seconds")), 5
+            ),
+            "save_snapshots": (
+                _checked(motion_data, "save_snapshots")
+                if "save_snapshots" in motion_data
+                else True
+            ),
+        }
+        alerts = {
+            "telegram_enabled": _checked(alerts_data, "telegram_enabled"),
+            "telegram_token": str(alerts_data.get("telegram_token", "")),
+            "telegram_chat_id": str(alerts_data.get("telegram_chat_id", "")),
+            "email_enabled": _checked(alerts_data, "email_enabled"),
+            "smtp_host": str(alerts_data.get("smtp_host", "")),
+            "smtp_port": _as_int(alerts_data.get("smtp_port"), 587),
+            "smtp_user": str(alerts_data.get("smtp_user", "")),
+            "smtp_password": str(alerts_data.get("smtp_password", "")),
+            "smtp_from": str(alerts_data.get("smtp_from", "")),
+            "smtp_to": str(alerts_data.get("smtp_to", "")),
+            "smtp_security": "ssl" if _checked(alerts_data, "smtp_ssl") else "starttls",
+            "attach_snapshot": (
+                _checked(alerts_data, "attach_snapshot")
+                if "attach_snapshot" in alerts_data
+                else True
+            ),
+        }
+        self._settings_store.update(
+            {
+                "audio": audio,
+                "recording": recording,
+                "motion": motion,
+                "alerts": alerts,
+            }
+        )
+
+        if _checked(backup_data, "backup_enabled"):
+            backup_type = str(backup_data.get("backup_type", "s3"))
+            if backup_type == "ftp":
+                config = {
+                    "host": str(backup_data.get("ftp_host", "")),
+                    "port": _as_int(backup_data.get("ftp_port"), 21),
+                    "user": str(backup_data.get("ftp_user", "")),
+                    "password": str(backup_data.get("ftp_pass", "")),
+                    "remote_dir": str(backup_data.get("ftp_remote", "/lycandrone")),
+                    "tls": _checked(backup_data, "ftp_tls"),
+                }
+            elif backup_type == "webdav":
+                config = {
+                    "url": str(backup_data.get("webdav_url", "")),
+                    "remote_path": str(backup_data.get("webdav_remote", "/lycandrone")),
+                    "username": str(backup_data.get("webdav_user", "")),
+                    "password": str(backup_data.get("webdav_pass", "")),
+                }
+            else:
+                backup_type = "s3"
+                config = {
+                    "endpoint": str(backup_data.get("s3_endpoint", "")),
+                    "region": str(backup_data.get("s3_region", "")),
+                    "bucket": str(backup_data.get("s3_bucket", "")),
+                    "prefix": str(backup_data.get("s3_prefix", "")),
+                    "access_key": str(backup_data.get("s3_access_key", "")),
+                    "secret_key": str(backup_data.get("s3_secret_key", "")),
+                }
+            filters: dict[str, Any] = {}
+            if _checked(backup_data, "backup_events_only"):
+                filters["events_only"] = True
+            if _checked(backup_data, "backup_max_age"):
+                filters["max_age_days"] = _as_int(
+                    backup_data.get("backup_max_age_days"), 30
+                )
+            bandwidth = _as_int(backup_data.get("backup_bandwidth"), 0)
+            entry = CloudBackupSettings(
+                type=backup_type,
+                config=config,
+                schedule_cron=str(backup_data.get("backup_schedule") or "0 3 * * *"),
+                filters=filters,
+                bandwidth_limit_kbps=bandwidth or None,
+                enabled=True,
+            )
+            self._settings_store.update(
+                {"backup": {entry.id: entry.model_dump()}}, replace={"backup"}
+            )
+
+        webhook_url = str(alerts_data.get("webhook_url", "")).strip()
+        if _checked(alerts_data, "webhook_enabled") and webhook_url:
+            webhook = WebhookSettings(
+                name="Setup webhook",
+                url=webhook_url,
+                events=["motion"],
+                secret=str(alerts_data.get("webhook_secret", "")),
+                enabled=True,
+            )
+            self._settings_store.update(
+                {"webhooks": {webhook.id: webhook.model_dump()}}, replace={"webhooks"}
+            )
+
+        # Create the administrator last so a failure above does not consume the
+        # one-time setup token.
+        return self._security.create_user(
             admin_data["username"],
             admin_data["password"],
             role="admin",
             must_be_first=True,
         )
-
-        cameras = camera_data.get("cameras", [])
-        for cam in cameras:
-            cam_type = CameraType(cam.get("type", "local"))
-            self._multi_cam.add_camera(
-                name=cam["name"],
-                type=cam_type,
-                source=cam["source"],
-                backend=CameraBackend(cam.get("backend", "auto")),
-                width=cam.get("width", 1280),
-                height=cam.get("height", 720),
-                fps=cam.get("fps", 15),
-            )
-
-        runtime_updates: dict[str, Any] = {}
-        if recording_data:
-            runtime_updates["recording"] = recording_data
-        if motion_data:
-            runtime_updates["motion"] = motion_data
-        if alerts_data:
-            runtime_updates["alerts"] = alerts_data
-        if backup_data:
-            runtime_updates["backup"] = backup_data
-        if runtime_updates:
-            self._settings_store.update(runtime_updates)

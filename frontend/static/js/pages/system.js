@@ -108,6 +108,26 @@ export async function init(ctx) {
 
       <div class="panel">
         <div class="section-head mb-3">
+          <div><h2>Camera resources</h2><p>Per-camera CPU and estimated buffer memory for each capture thread.</p></div>
+          <span class="badge-soft muted" id="cameraMetricsStamp">—</span>
+        </div>
+        <div class="kv-list" id="cameraSummary"></div>
+        <hr class="hr-soft my-3">
+        <div id="cameraMetricsList"></div>
+      </div>
+
+      <div class="panel">
+        <div class="section-head mb-3">
+          <div><h2>AI models</h2><p>Detection and segmentation models available to the server.</p></div>
+          <span class="badge-soft muted" id="aiStatusBadge">—</span>
+        </div>
+        <div class="kv-list" id="aiSummary"></div>
+        <hr class="hr-soft my-3">
+        <div class="readonly-grid" id="aiModelsList"></div>
+      </div>
+
+      <div class="panel">
+        <div class="section-head mb-3">
           <div><h2>Host</h2><p>Operating system and hardware this server is running on.</p></div>
         </div>
         <div class="kv-list" id="hostKv"></div>
@@ -359,10 +379,96 @@ export async function init(ctx) {
     setQr(qrTarget);
   }
 
+  function renderCameraMetrics(payload) {
+    const metrics = payload.camera_metrics || {};
+    const cameras = Array.isArray(metrics.cameras) ? metrics.cameras : [];
+    const stamp = byId("cameraMetricsStamp");
+    if (stamp) {
+      stamp.className = `badge-soft ${cameras.length ? (metrics.offline ? "warning" : "ok") : "muted"}`;
+      stamp.textContent = cameras.length
+        ? `${metrics.online ?? 0}/${metrics.camera_count ?? cameras.length} online`
+        : "No cameras";
+    }
+    byId("cameraSummary").innerHTML = [
+      kvRow("Cameras", `${ctx.esc(metrics.camera_count ?? cameras.length)} total · ${ctx.esc(metrics.online ?? 0)} online · ${ctx.esc(metrics.offline ?? 0)} offline`),
+      kvRow("Capture CPU", `${Number(metrics.cpu_percent_total || 0).toFixed(1)}%`),
+      kvRow("Buffer memory", ctx.esc(ctx.formatBytes(metrics.memory_bytes_total || 0))),
+    ].join("");
+    const list = byId("cameraMetricsList");
+    if (!list) return;
+    if (!cameras.length) {
+      list.innerHTML = '<div class="feed-placeholder"><i class="bi bi-camera-video-off me-2"></i>No cameras are configured.</div>';
+      return;
+    }
+    list.innerHTML = cameras.map((cam) => {
+      const resources = cam.resources || {};
+      const errors = cam.errors || {};
+      const cpu = Number(resources.cpu_percent || 0);
+      const peak = Number(resources.peak_memory_bytes || 0);
+      const errorCount = Number(errors.count || 0);
+      const tone = cam.online ? "ok" : "danger";
+      return `<div class="camera-metric mb-3">
+        <div class="d-flex justify-content-between align-items-center mb-1">
+          <strong>${ctx.esc(cam.name || cam.id || "Camera")}</strong>
+          <span class="badge-soft ${tone}"><span class="status-dot status-dot-${tone === "ok" ? "ok" : "danger"}"></span>${cam.online ? "Online" : "Offline"}</span>
+        </div>
+        <div class="progress-label"><span>CPU</span><span><strong>${cpu.toFixed(1)}%</strong> · ${ctx.esc(cam.fps ?? 0)}/${ctx.esc(cam.fps_target ?? 0)} fps</span></div>
+        <div class="progress progress-thin mb-1"><div class="progress-bar${cpu >= 90 ? " bg-danger" : cpu >= 70 ? " bg-warning" : ""}" style="width:${Math.min(100, cpu)}%"></div></div>
+        <div class="form-text">${ctx.esc(resources.memory_human || ctx.formatBytes(resources.memory_bytes || 0))} buffers · peak ${ctx.esc(resources.peak_memory_human || ctx.formatBytes(peak))} · ${errorCount} error${errorCount === 1 ? "" : "s"}${cam.reconnects ? ` · ${ctx.esc(cam.reconnects)} reconnects` : ""}</div>
+      </div>`;
+    }).join("");
+  }
+
+  function renderAi(payload) {
+    const ai = payload.ai || {};
+    const enabled = Boolean(ai.enabled);
+    const loaded = Array.isArray(ai.loaded) ? ai.loaded : [];
+    const models = Array.isArray(ai.models) ? ai.models : [];
+    const files = Array.isArray(ai.files) ? ai.files : [];
+    const architectures = Array.isArray(ai.architectures) ? ai.architectures : [];
+    const badge = byId("aiStatusBadge");
+    if (badge) {
+      badge.className = `badge-soft ${enabled ? "ok" : "muted"}`;
+      badge.innerHTML = `<span class="status-dot status-dot-${enabled ? "ok" : "muted"}"></span>${enabled ? "ONNX available" : "Unavailable"}`;
+    }
+    byId("aiSummary").innerHTML = [
+      kvRow("Runtime", ai.onnxruntime
+        ? '<span class="badge-soft ok"><span class="status-dot status-dot-ok"></span>ONNX Runtime ready</span>'
+        : '<span class="badge-soft warning"><span class="status-dot status-dot-warn"></span>onnxruntime not installed</span>'),
+      kvRow("Models loaded", `${loaded.length}${loaded.length ? ` · ${loaded.map((name) => ctx.esc(name)).join(", ")}` : ""}`),
+      kvRow("Model folder", `<span class="mono">${ctx.esc(ai.models_dir || "—")}</span>`),
+      kvRow("Supported", architectures.map((item) => ctx.esc(item.name || item.id)).join(" · ") || "—"),
+      kvRow("Last error", ai.last_error ? `<span class="text-warning">${ctx.esc(ai.last_error)}</span>` : "None"),
+    ].join("");
+    const list = byId("aiModelsList");
+    if (!list) return;
+    const rows = [];
+    for (const model of models) {
+      const stats = model.stats || {};
+      const errorCount = Number(stats.error_count || 0);
+      rows.push(`<div class="readonly-item">
+        <div class="label">${ctx.esc(model.name || "model")} <span class="badge-soft info">${ctx.esc(model.architecture || "yolo")}</span></div>
+        <div class="value">${ctx.esc(model.task || "detection")} · ${Number(stats.inference_count || 0)} runs · ${Number(stats.average_latency_ms || 0).toFixed(1)} ms avg${errorCount ? ` · ${errorCount} errors` : ""}</div>
+      </div>`);
+    }
+    for (const file of files) {
+      if (file.loaded) continue;
+      rows.push(`<div class="readonly-item">
+        <div class="label">${ctx.esc(file.name || file.file)} <span class="badge-soft muted">not loaded</span></div>
+        <div class="value">${ctx.esc(file.architecture || "yolo")} · ${ctx.formatBytes(file.size_bytes || 0)}</div>
+      </div>`);
+    }
+    list.innerHTML = rows.length
+      ? rows.join("")
+      : '<div class="feed-placeholder"><i class="bi bi-robot me-2"></i>No AI models found in the models folder.</div>';
+  }
+
   function render(payload) {
     info = payload;
     renderHealth(payload);
     renderResources(payload);
+    renderCameraMetrics(payload);
+    renderAi(payload);
     renderHost(payload);
     renderStorage(payload);
     renderNetwork({ network: payload.network, ddns: payload.ddns });

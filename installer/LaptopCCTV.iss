@@ -82,8 +82,10 @@ Source: "{#SourceRoot}\installer\build\vcredist\*"; DestDir: "{tmp}\vcredist"; F
 
 [Icons]
 Name: "{group}\Lycandrone Server"; Filename: "{app}\LaptopCCTV.url"; WorkingDir: "{app}"; IconFilename: "{app}\frontend\static\img\favicon.ico"; IconIndex: 0; Comment: "Open the Lycandrone Server dashboard"
+Name: "{group}\Stop Lycandrone Server"; Filename: "{app}\service\stop_server.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\frontend\static\img\favicon.ico"; IconIndex: 0; Comment: "Stop the Lycandrone Server service"
 Name: "{group}\Uninstall Lycandrone Server"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Lycandrone Server"; Filename: "{app}\LaptopCCTV.url"; Tasks: desktopicon; IconFilename: "{app}\frontend\static\img\favicon.ico"; IconIndex: 0; Comment: "Open the Lycandrone Server dashboard"
+Name: "{autodesktop}\Stop Lycandrone Server"; Filename: "{app}\service\stop_server.cmd"; WorkingDir: "{app}"; Tasks: desktopicon; IconFilename: "{app}\frontend\static\img\favicon.ico"; IconIndex: 0; Comment: "Stop the Lycandrone Server service"
 
 [Run]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\installer\scripts\postinstall.ps1"" -InstallDir ""{app}"" -DataDir ""{commonappdata}\LaptopCCTV"" -Port 8080 -BundleDir ""{tmp}"" -PythonInstaller ""{tmp}\python\python-3.12.10-amd64.exe"" {code:InteractiveParam} {code:FirewallParam} {code:VCppParam}"; WorkingDir: "{app}"; StatusMsg: "Configuring Lycandrone Server..."; Flags: runhidden waituntilterminated

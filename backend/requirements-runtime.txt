@@ -1,7 +1,7 @@
 # Lycandrone Server - production runtime dependencies (Python 3.12 / Windows 10-11)
 # The installer uses this file; backend/requirements.txt adds pytest for development.
 
-fastapi>=0.115,<1
+fastapi>=0.115,<0.165
 uvicorn>=0.30,<1
 websockets>=12,<16
 python-multipart>=0.0.9

@@ -8,6 +8,7 @@ from typing import Any, Literal, Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ValidationError
 
+from ..config import clear_setup_token
 from ..security import get_current_user, require_admin
 from ..models import User
 from ..settings_store import (
@@ -25,6 +26,13 @@ LOG = logging.getLogger("laptopcctv.routers.v3")
 
 def get_services(request: Request):
     return request.app.state.services
+
+
+def _require_setup_token(services, token: str) -> None:
+    """Validate the one-time setup token used by first-run endpoints."""
+    security = getattr(services, "security", None)
+    if security is None or not security.validate_setup_token(token):
+        raise HTTPException(status_code=403, detail="Invalid setup token")
 
 
 class CameraTestRequest(BaseModel):
@@ -56,6 +64,22 @@ async def list_cameras(services = Depends(get_services)):
         cam_dict["status"] = status_map.get(cam.id, {})
         result.append(cam_dict)
     return {"cameras": result}
+
+
+@router.get("/cameras/metrics")
+async def cameras_metrics(
+    include_history: bool = Query(False),
+    services = Depends(get_services),
+):
+    """Per-camera CPU/memory metrics and recent capture errors."""
+    try:
+        return {
+            "summary": services.multi_cam.resource_summary(),
+            "cameras": services.multi_cam.get_all_metrics(include_history=include_history),
+        }
+    except Exception as exc:
+        LOG.exception("Failed to collect camera metrics")
+        raise HTTPException(status_code=500, detail=f"Failed to collect camera metrics: {exc}")
 
 
 @router.post("/cameras")
@@ -446,29 +470,55 @@ async def enable_rule(rule_id: str, enabled: bool = Query(True), services = Depe
 @router.get("/ai/models")
 async def list_ai_models(services = Depends(get_services)):
     """List loaded AI models."""
-    return {"models": services.ai_detection.get_available_models()}
+    try:
+        status = services.ai_detection.status()
+        # Backward-compatible shape: older clients expect {"models": ["name", ...]}.
+        status["models"] = status.get("loaded", [])
+        status["model_details"] = services.ai_detection.list_models()
+        return status
+    except Exception as exc:
+        LOG.exception("Failed to read AI model status")
+        raise HTTPException(status_code=500, detail=f"Failed to read AI model status: {exc}")
+
+
+@router.get("/ai/architectures")
+async def list_ai_architectures(services = Depends(get_services)):
+    """List supported AI model architectures/families."""
+    return {"architectures": services.ai_detection.get_supported_architectures()}
 
 
 @router.post("/ai/models")
 async def load_ai_model(
     name: str,
     model_file: str,
+    architecture: str = "yolo",
     input_size: list[int] = Body([640, 640]),
     conf_threshold: float = Body(0.4),
     iou_threshold: float = Body(0.45),
+    decoder_file: Optional[str] = Body(None),
+    mask_threshold: float = Body(0.0),
     services = Depends(get_services),
     user: User = Depends(get_current_user),
 ):
-    """Load an AI model."""
-    success = services.ai_detection.load_model(
-        name, model_file,
-        input_size=tuple(input_size),
-        conf_threshold=conf_threshold,
-        iou_threshold=iou_threshold,
-    )
+    """Load an AI model (YOLO, EfficientDet, or SAM)."""
+    try:
+        kwargs: dict[str, Any] = {
+            "input_size": tuple(input_size),
+            "conf_threshold": conf_threshold,
+            "iou_threshold": iou_threshold,
+        }
+        if decoder_file:
+            kwargs["decoder_file"] = decoder_file
+        if architecture.lower() in {"sam", "segmentanything", "mobilesam"}:
+            kwargs["mask_threshold"] = mask_threshold
+        success = services.ai_detection.load_model(name, model_file, architecture=architecture, **kwargs)
+    except Exception as exc:
+        LOG.exception("Failed to load AI model %s", name)
+        raise HTTPException(status_code=500, detail=f"Failed to load AI model: {exc}")
     if not success:
-        raise HTTPException(status_code=400, detail="Failed to load model")
-    return {"ok": True}
+        detail = services.ai_detection.status().get("last_error") or "Failed to load model"
+        raise HTTPException(status_code=400, detail=detail)
+    return {"ok": True, "status": services.ai_detection.status()}
 
 
 @router.delete("/ai/models/{name}")
@@ -498,7 +548,7 @@ async def ai_detect(
     detections = services.ai_detection.detect(
         frame, model, target_classes, min_confidence
     )
-    return {"detections": [d.__dict__ for d in detections]}
+    return {"detections": [d.as_dict() for d in detections]}
 
 
 @router.post("/ai/detect/person")
@@ -518,7 +568,7 @@ async def ai_detect_person(
         raise HTTPException(status_code=503, detail="No frame available")
 
     detections = services.ai_detection.detect_person(frame, model, min_confidence)
-    return {"detections": [d.__dict__ for d in detections]}
+    return {"detections": [d.as_dict() for d in detections]}
 
 
 @router.post("/ai/detect/vehicle")
@@ -538,7 +588,7 @@ async def ai_detect_vehicle(
         raise HTTPException(status_code=503, detail="No frame available")
 
     detections = services.ai_detection.detect_vehicle(frame, model, min_confidence)
-    return {"detections": [d.__dict__ for d in detections]}
+    return {"detections": [d.as_dict() for d in detections]}
 
 
 @router.post("/ai/detect/animal")
@@ -558,7 +608,33 @@ async def ai_detect_animal(
         raise HTTPException(status_code=503, detail="No frame available")
 
     detections = services.ai_detection.detect_animal(frame, model, min_confidence)
-    return {"detections": [d.__dict__ for d in detections]}
+    return {"detections": [d.as_dict() for d in detections]}
+
+
+@router.post("/ai/segment")
+async def ai_segment(
+    camera_id: str,
+    model: str = "sam",
+    points: Optional[list[list[float]]] = Body(None),
+    labels: Optional[list[int]] = Body(None),
+    box: Optional[list[float]] = Body(None),
+    services = Depends(get_services),
+):
+    """Run SAM-style segmentation on the current camera frame."""
+    cam = services.multi_cam.get_camera(camera_id)
+    if not cam:
+        raise HTTPException(status_code=404, detail="Camera not found")
+
+    frame = cam.current_frame()
+    if frame is None:
+        raise HTTPException(status_code=503, detail="No frame available")
+
+    try:
+        masks = services.ai_detection.segment(frame, model=model, points=points, labels=labels, box=box)
+    except Exception as exc:
+        LOG.exception("AI segmentation failed")
+        raise HTTPException(status_code=500, detail=f"AI segmentation failed: {exc}")
+    return {"masks": [m.as_dict() for m in masks]}
 
 
 # ============================================================
@@ -737,6 +813,47 @@ async def wizard_status(services = Depends(get_services)):
     }
 
 
+@wizard_router.get("/wizard/cameras/discover/local")
+async def wizard_discover_local_cameras(
+    backend: str = Query("auto"),
+    token: str = Query(""),
+    services = Depends(get_services),
+):
+    """Discover local cameras during first-run setup."""
+    _require_setup_token(services, token)
+    from ..camera_sources import CameraBackend
+
+    cameras = services.multi_cam.discover_local_cameras(CameraBackend(backend))
+    return {"cameras": [cam.as_dict() for cam in cameras]}
+
+
+@wizard_router.get("/wizard/cameras/discover/onvif")
+async def wizard_discover_onvif_cameras(
+    timeout: float = Query(5.0, ge=1, le=30),
+    token: str = Query(""),
+    services = Depends(get_services),
+):
+    """Discover ONVIF cameras during first-run setup."""
+    _require_setup_token(services, token)
+    devices = services.multi_cam.discover_onvif_cameras(timeout)
+    return {"cameras": [d.__dict__ for d in devices]}
+
+
+@wizard_router.post("/wizard/cameras/test")
+async def wizard_test_camera_source(
+    payload: CameraTestRequest,
+    token: str = Query(""),
+    services = Depends(get_services),
+):
+    """Test a camera source before an administrator account exists."""
+    _require_setup_token(services, token)
+    from ..camera_sources import CameraType, CameraBackend
+
+    return services.multi_cam.test_camera_source(
+        CameraType(payload.type), payload.source, CameraBackend(payload.backend)
+    )
+
+
 @wizard_router.post("/wizard/step")
 async def wizard_submit_step(
     step: int = Body(...),
@@ -748,8 +865,7 @@ async def wizard_submit_step(
     wizard = getattr(services, 'wizard', None)
     if not wizard:
         raise HTTPException(status_code=400, detail="Setup wizard not available")
-    if not services.security.validate_setup_token(token):
-        raise HTTPException(status_code=403, detail="Invalid setup token")
+    _require_setup_token(services, token)
 
     result = wizard.submit_step(step, data)
     if not result.get("ok"):
@@ -759,17 +875,24 @@ async def wizard_submit_step(
 
 @wizard_router.post("/wizard/complete")
 async def wizard_complete(
+    request: Request,
+    response: Response,
     token: str = Query(""),
     services = Depends(get_services),
 ):
-    """Complete the setup wizard."""
+    """Complete the setup wizard and sign the new administrator in."""
     wizard = getattr(services, 'wizard', None)
     if not wizard:
         raise HTTPException(status_code=400, detail="Setup wizard not available")
-    if not services.security.validate_setup_token(token):
-        raise HTTPException(status_code=403, detail="Invalid setup token")
+    _require_setup_token(services, token)
 
     result = wizard.complete()
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error"))
+
+    user_id = result.pop("user_id", None)
+    if user_id is not None:
+        session_token, _ = services.security.create_session(user_id, request)
+        services.security.set_session_cookie(response, session_token)
+    clear_setup_token(services.paths)
     return result

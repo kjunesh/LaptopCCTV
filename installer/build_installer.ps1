@@ -123,6 +123,18 @@ if ($Bundle) {
             Write-Host "Using existing $PythonInstaller"
         }
         New-Item -ItemType Directory -Force -Path $WheelsDir | Out-Null
+        # WSDiscovery 2.1.x is published as an sdist only, and the 2.0.0 wheel
+        # pulls in netifaces, which has no Python 3.12 wheel. Build a pure-Python
+        # wheel first so the binary-only download below can resolve it locally.
+        if (-not (Get-ChildItem -LiteralPath $WheelsDir -Filter "wsdiscovery-2.1*.whl" -ErrorAction SilentlyContinue)) {
+            Invoke-Checked -FilePath $python -Description "Building WSDiscovery wheel" -Arguments @(
+                "-m", "pip", "wheel",
+                "--disable-pip-version-check",
+                "--no-deps",
+                "--wheel-dir", $WheelsDir,
+                "WSDiscovery==2.1.2"
+            )
+        }
         Invoke-Checked -FilePath $python -Description "Downloading Windows wheels for Python 3.12" -Arguments @(
             "-m", "pip", "download",
             "--disable-pip-version-check",
@@ -131,6 +143,7 @@ if ($Bundle) {
             "--implementation", "cp",
             "--abi", "cp312",
             "--platform", "win_amd64",
+            "--find-links", $WheelsDir,
             "-d", $WheelsDir,
             "-r", (Join-Path $ProjectRoot "backend\requirements-runtime.txt")
         )

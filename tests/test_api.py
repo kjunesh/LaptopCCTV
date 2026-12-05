@@ -469,10 +469,17 @@ def test_system_logs_and_audit(admin) -> None:
         "primary",
         "secondary",
     ]
+    assert "camera_metrics" in status_payload
+    assert "ai" in status_payload
+    assert "cameras" in status_payload["camera_metrics"]
+    assert "architectures" in status_payload["ai"]
 
     info = client.get("/api/system/info")
     assert info.status_code == 200
-    assert info.json()["health"]["database"] is True
+    info_payload = info.json()
+    assert info_payload["health"]["database"] is True
+    assert "camera_metrics" in info_payload
+    assert "ai" in info_payload
 
     network = client.get("/api/system/network")
     assert network.status_code == 200
@@ -509,6 +516,33 @@ def test_system_logs_and_audit(admin) -> None:
     assert audit.status_code == 200
     actions = [item["action"] for item in audit.json()["items"]]
     assert "setup.completed" in actions
+
+
+def test_v3_camera_metrics_and_ai_endpoints(admin) -> None:
+    client, _csrf, _user = admin
+
+    metrics = client.get("/api/v3/cameras/metrics", params={"include_history": "true"})
+    assert metrics.status_code == 200
+    payload = metrics.json()
+    assert "summary" in payload and "cameras" in payload
+    assert payload["summary"]["camera_count"] == len(payload["cameras"])
+    assert {"primary", "secondary"} <= {item["id"] for item in payload["cameras"]}
+    primary = next(item for item in payload["cameras"] if item["id"] == "primary")
+    assert "cpu_percent" in primary["resources"]
+    assert "memory_bytes" in primary["resources"]
+    assert isinstance(primary["history"], list)
+
+    models = client.get("/api/v3/ai/models")
+    assert models.status_code == 200
+    model_payload = models.json()
+    assert isinstance(model_payload.get("models"), list)
+    assert "architectures" in model_payload
+    assert "model_details" in model_payload
+
+    architectures = client.get("/api/v3/ai/architectures")
+    assert architectures.status_code == 200
+    architecture_ids = {item["id"] for item in architectures.json()["architectures"]}
+    assert {"yolo", "efficientdet", "sam"} <= architecture_ids
 
 
 # ----------------------------------------------------------------- websocket

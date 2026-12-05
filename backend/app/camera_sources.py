@@ -10,6 +10,7 @@ import abc
 import logging
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -20,11 +21,19 @@ from urllib.parse import urlparse
 import cv2
 import numpy as np
 
+try:
+    import psutil
+except ImportError:  # pragma: no cover - psutil is part of the runtime bundle
+    psutil = None
+
 from .motion import MotionDetector, MotionResult
 from .settings_store import CameraSettings, MotionSettings
-from .utils import get_lan_ip, parse_camera_source
+from .utils import format_bytes, get_lan_ip, parse_camera_source
 
 LOG = logging.getLogger("laptopcctv.camera_sources")
+
+_METRICS_HISTORY = 60
+_ERROR_HISTORY = 20
 
 
 class CameraType(Enum):
@@ -126,6 +135,26 @@ class CameraSource(abc.ABC):
         self._last_motion_check = 0.0
         self._privacy_masks: list[np.ndarray] = []
 
+        # Resource accounting.  Cameras run as threads inside the service
+        # process, so CPU is sampled from the capture thread itself while the
+        # memory figure is the live buffer footprint owned by this camera.
+        self._metrics_lock = threading.Lock()
+        self._cpu_percent = 0.0
+        self._cpu_sample_at = 0.0
+        self._cpu_sample_seconds = 0.0
+        self._memory_bytes = 0
+        self._peak_memory_bytes = 0
+        self._last_metrics_at = 0.0
+        self._metrics_history: deque[dict] = deque(maxlen=_METRICS_HISTORY)
+
+        # Error bookkeeping used by the status/API layer and the log
+        # rate-limiter.  Counters are cumulative for the camera lifetime.
+        self._error_count = 0
+        self._last_error_at: Optional[float] = None
+        self._error_history: deque[dict] = deque(maxlen=_ERROR_HISTORY)
+        self._last_error_history_at = 0.0
+        self._open_failures = 0
+
     @abc.abstractmethod
     def _open_capture(self) -> bool:
         """Open the capture device/stream. Return True on success."""
@@ -167,9 +196,12 @@ class CameraSource(abc.ABC):
                 self._privacy_masks.append((mask, zone.get("type", "black")))
 
     def start(self) -> None:
+        if self.running:
+            return
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name=f"camera-{self.info.id}", daemon=True)
         self._thread.start()
+        LOG.info("Camera %s capture thread started", self.info.id)
 
     def stop(self) -> None:
         self._stop.set()
@@ -177,9 +209,16 @@ class CameraSource(abc.ABC):
             self._frame_condition.notify_all()
         thread = self._thread
         if thread and thread.is_alive():
-            thread.join(timeout=5)
-        self._close_capture()
+            try:
+                thread.join(timeout=5)
+            except Exception:
+                LOG.debug("Camera %s thread join failed", self.info.id, exc_info=True)
+        try:
+            self._close_capture()
+        except Exception:
+            LOG.exception("Camera %s failed to release capture during stop", self.info.id)
         self._thread = None
+        LOG.info("Camera %s capture thread stopped", self.info.id)
 
     def reconfigure(self, camera: CameraSettings, motion: Optional[MotionSettings] = None) -> None:
         with self._lock:
@@ -257,6 +296,7 @@ class CameraSource(abc.ABC):
 
     def status(self) -> dict:
         now = time.monotonic()
+        resources = self._sample_resources(now)
         with self._lock:
             online = self._online
             age = now - self._last_frame_ts if self._last_frame_ts else None
@@ -285,36 +325,154 @@ class CameraSource(abc.ABC):
                 "motion": self._motion.status,
                 "recording": recorder_status,
                 "audio": audio_status,
+                "resources": resources,
+                "errors": {
+                    "count": self._error_count,
+                    "last_at": self._last_error_at,
+                    "last_message": self._error,
+                    "history": list(self._error_history),
+                },
             }
+
+    def metrics_history(self) -> list[dict]:
+        """Return the recent CPU/memory samples collected by status calls."""
+
+        with self._lock:
+            return list(self._metrics_history)
+
+    def _sample_resources(self, now: float) -> dict:
+        """Sample this camera's capture-thread CPU and live buffer memory.
+
+        Windows exposes per-thread CPU time through psutil.  The memory value
+        is the estimated size of the frame/JPEG buffers owned by the camera,
+        because threads in one process do not have isolated memory accounting.
+        """
+
+        with self._metrics_lock:
+            if now - self._last_metrics_at >= 1.0:
+                self._last_metrics_at = now
+                cpu = self._sample_thread_cpu(now)
+                with self._lock:
+                    self._cpu_percent = cpu
+                    memory = self._memory_bytes
+                    self._peak_memory_bytes = max(self._peak_memory_bytes, memory)
+                    peak = self._peak_memory_bytes
+                    self._metrics_history.append({
+                        "at": time.time(),
+                        "cpu_percent": round(cpu, 1),
+                        "memory_bytes": memory,
+                    })
+            else:
+                with self._lock:
+                    cpu = self._cpu_percent
+                    memory = self._memory_bytes
+                    peak = self._peak_memory_bytes
+        thread = self._thread
+        return {
+            "cpu_percent": round(cpu, 1),
+            "memory_bytes": memory,
+            "memory_human": format_bytes(memory),
+            "peak_memory_bytes": peak,
+            "peak_memory_human": format_bytes(peak),
+            "memory_scope": "estimated camera buffers",
+            "thread_id": thread.ident if thread is not None else None,
+            "thread_alive": bool(thread is not None and thread.is_alive()),
+            "samples": len(self._metrics_history),
+        }
+
+    def _sample_thread_cpu(self, now: float) -> float:
+        if psutil is None:
+            return 0.0
+        thread = self._thread
+        ident = thread.ident if thread is not None else None
+        if ident is None or not thread.is_alive():
+            return 0.0
+        try:
+            # psutil returns OS thread identifiers; on Windows these match
+            # threading.Thread.ident for the same thread.
+            cpu_seconds = None
+            for info in psutil.Process().threads():
+                if info.id == ident:
+                    cpu_seconds = float(info.user_time) + float(info.system_time)
+                    break
+            if cpu_seconds is None:
+                return self._cpu_percent
+            if self._cpu_sample_at <= 0.0:
+                self._cpu_sample_at = now
+                self._cpu_sample_seconds = cpu_seconds
+                return 0.0
+            elapsed = max(1e-3, now - self._cpu_sample_at)
+            used = max(0.0, cpu_seconds - self._cpu_sample_seconds)
+            self._cpu_sample_at = now
+            self._cpu_sample_seconds = cpu_seconds
+            ceiling = 100.0 * max(1, psutil.cpu_count(logical=True) or 1)
+            return min(ceiling, used / elapsed * 100.0)
+        except Exception:
+            LOG.debug("Camera %s CPU sampling failed", self.info.id, exc_info=True)
+            return self._cpu_percent
 
     def _run(self) -> None:
         consecutive_failures = 0
         self._actual_fps = 0.0
         self._last_frame_ts = 0.0
+        LOG.info("Camera %s capture loop started", self.info.id)
 
         while not self._stop.is_set():
             if self._restart.is_set():
                 self._restart.clear()
-                self._close_capture()
+                try:
+                    self._close_capture()
+                except Exception:
+                    LOG.exception("Camera %s failed to close for reconfiguration", self.info.id)
                 self._online = False
                 self._error = "Applying camera settings"
                 consecutive_failures = 0
 
-            if not self._is_capture_open():
-                if not self._open_capture():
+            try:
+                capture_open = self._is_capture_open()
+            except Exception as exc:
+                LOG.exception("Camera %s capture state check failed", self.info.id)
+                self._set_error(f"Capture state check failed: {exc}", exc=exc)
+                capture_open = False
+
+            if not capture_open:
+                try:
+                    opened = self._open_capture()
+                except Exception as exc:
+                    self._set_error(f"Camera open failed: {exc}", exc=exc)
+                    opened = False
+                if not opened:
                     self._online = False
-                    self._stop.wait(5.0)
+                    self._open_failures += 1
+                    delay = min(30.0, 5.0 * (2 ** min(self._open_failures - 1, 3)))
+                    LOG.warning(
+                        "Camera %s could not be opened (attempt %s); retrying in %.0fs",
+                        self.info.id,
+                        self._open_failures,
+                        delay,
+                    )
+                    self._stop.wait(delay)
                     continue
+                self._open_failures = 0
 
             started = time.monotonic()
-            ok, frame = self._read_frame()
+            try:
+                ok, frame = self._read_frame()
+            except Exception as exc:
+                ok, frame = False, None
+                self._set_error(
+                    f"Camera read failed: {type(exc).__name__}: {exc}",
+                    exc=exc,
+                )
             if not ok or frame is None:
                 consecutive_failures += 1
                 self._online = False
-                self._error = "Camera stopped returning frames"
                 if consecutive_failures >= 15:
-                    LOG.warning("Camera %s read failed %s times; reconnecting", self.info.id, consecutive_failures)
-                    self._close_capture()
+                    self._set_error("Camera stopped returning frames; reconnecting")
+                    try:
+                        self._close_capture()
+                    except Exception:
+                        LOG.exception("Camera %s failed to close after read failures", self.info.id)
                     self._reconnects += 1
                     self._stop.wait(2.0)
                 else:
@@ -331,20 +489,26 @@ class CameraSource(abc.ABC):
 
             try:
                 self._process_frame(frame, now, started)
-            except Exception:
+            except Exception as exc:
                 LOG.exception("Frame processing failed for camera %s", self.info.id)
+                self._set_error(f"Frame processing failed: {exc}", exc=exc)
 
             if not self._online:
                 self._online = True
-                self._error = ""
+                self._clear_error()
                 self._opened_at = now
+                LOG.info("Camera %s is online", self.info.id)
 
             target = 1.0 / max(1, self._settings.fps)
             elapsed = time.monotonic() - started
             if elapsed < target:
                 self._stop.wait(target - elapsed)
 
-        self._close_capture()
+        try:
+            self._close_capture()
+        except Exception:
+            LOG.exception("Camera %s failed to close on shutdown", self.info.id)
+        LOG.info("Camera %s capture loop stopped", self.info.id)
 
     @abc.abstractmethod
     def _is_capture_open(self) -> bool:
@@ -425,6 +589,8 @@ class CameraSource(abc.ABC):
                     )
                 )
 
+        self._update_memory_estimate(frame)
+
         if self._recorder is not None:
             try:
                 self._recorder.process(
@@ -470,11 +636,57 @@ class CameraSource(abc.ABC):
         height = max(2, int(frame.shape[0] * scale))
         return cv2.resize(frame, (target - target % 2, height - height % 2), interpolation=cv2.INTER_AREA)
 
-    def _set_error(self, message: str) -> None:
-        self._error = message
-        if message != self._last_error_logged:
-            LOG.error("Camera %s: %s", self.info.id, message)
-            self._last_error_logged = message
+    def _set_error(
+        self,
+        message: str,
+        *,
+        exc: Optional[BaseException] = None,
+    ) -> None:
+        """Record a camera error without flooding the log with duplicates."""
+
+        now_mono = time.monotonic()
+        now_wall = time.time()
+        with self._lock:
+            self._error = message
+            self._error_count += 1
+            self._last_error_at = now_wall
+            changed = message != self._last_error_logged
+            if changed or now_mono - self._last_error_history_at >= 60.0:
+                self._error_history.append({
+                    "at": now_wall,
+                    "message": message,
+                    "type": type(exc).__name__ if exc is not None else "",
+                })
+                self._last_error_history_at = now_mono
+            if changed:
+                self._last_error_logged = message
+        if changed:
+            if exc is not None:
+                LOG.error("Camera %s: %s", self.info.id, message, exc_info=exc)
+            else:
+                LOG.error("Camera %s: %s", self.info.id, message)
+
+    def _clear_error(self) -> None:
+        with self._lock:
+            self._error = ""
+            self._last_error_logged = ""
+
+    def _update_memory_estimate(self, frame: np.ndarray) -> None:
+        """Track the live frame/JPEG buffers owned by this camera."""
+
+        buffer_bytes = int(getattr(frame, "nbytes", 0))
+        with self._lock:
+            buffer_bytes += sum(len(stream.jpeg) for stream in self._stream_frames.values())
+            masks = list(self._privacy_masks)
+            background = getattr(self, "_sim_background", None)
+        for item in masks:
+            mask = item[0] if isinstance(item, tuple) else item
+            buffer_bytes += int(getattr(mask, "nbytes", 0))
+        if background is not None:
+            buffer_bytes += int(getattr(background, "nbytes", 0))
+        with self._lock:
+            self._memory_bytes = buffer_bytes
+            self._peak_memory_bytes = max(self._peak_memory_bytes, buffer_bytes)
 
     def lan_url_hint(self, port: int) -> str:
         return f"http://{get_lan_ip()}:{port}"
@@ -815,6 +1027,7 @@ class IPCameraSource(CameraSource):
         return "ip"
 
     def _open_capture(self) -> bool:
+        cap = None
         try:
             if not self._rtsp_url:
                 self._set_error("No RTSP/HTTP URL configured")
