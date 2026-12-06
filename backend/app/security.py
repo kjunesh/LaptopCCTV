@@ -395,7 +395,7 @@ def security_headers(is_https_site: bool) -> dict[str, str]:
         "X-Frame-Options": "DENY",
         "Referrer-Policy": "no-referrer",
         "X-Robots-Tag": "noindex, nofollow, noarchive",
-        "Permissions-Policy": "camera=(), geolocation=(), payment=(), microphone=()",
+        "Permissions-Policy": "camera=(), geolocation=(), payment=(), microphone=(self)",
         "Cross-Origin-Opener-Policy": "same-origin",
     }
     if is_https_site:

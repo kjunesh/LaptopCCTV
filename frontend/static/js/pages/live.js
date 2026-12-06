@@ -718,7 +718,19 @@ export async function init(ctx) {
         },
       });
     } catch (error) {
-      ctx.toast("Microphone permission is required to talk.", "danger");
+      if (!window.isSecureContext) {
+        ctx.toast("Talk requires HTTPS or localhost. Open this page over HTTPS.", "danger");
+      } else if (
+        error &&
+        error.name === "NotAllowedError" &&
+        document.permissionsPolicy &&
+        typeof document.permissionsPolicy.allowsFeature === "function" &&
+        !document.permissionsPolicy.allowsFeature("microphone")
+      ) {
+        ctx.toast("Microphone access is blocked by the server's permissions policy.", "danger");
+      } else {
+        ctx.toast("Microphone permission is required to talk.", "danger");
+      }
       return;
     }
     const AudioCtor = window.AudioContext || window.webkitAudioContext;

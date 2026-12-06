@@ -103,6 +103,7 @@ def test_healthz_and_security_headers_are_public(client) -> None:
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "DENY"
     assert "default-src 'self'" in response.headers["content-security-policy"]
+    assert "microphone=(self)" in response.headers["permissions-policy"]
     assert "no-store" in response.headers["cache-control"]
 
     session = client.get("/api/auth/session").json()
