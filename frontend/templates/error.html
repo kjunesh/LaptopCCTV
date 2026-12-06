@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="theme-color" content="#02040a">
   <title>{{ title }} · Lycandrone Server</title>
   <link rel="icon" href="/static/img/favicon.ico" sizes="any">
   <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
@@ -11,6 +12,7 @@
   <link rel="stylesheet" href="/static/vendor/bootstrap/bootstrap.min.css">
   <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
   <link rel="stylesheet" href="/static/css/app.css?v={{ version }}">
+  <link rel="stylesheet" href="/static/css/holo.css?v={{ version }}">
   <script src="/static/js/theme-init.js?v={{ version }}"></script>
 </head>
 <body class="error-page">
@@ -30,5 +32,6 @@
     </div>
     <div class="auth-version">Lycandrone Server v{{ version }}</div>
   </main>
+  <script type="module" src="/static/js/holo.js?v={{ version }}"></script>
 </body>
 </html>

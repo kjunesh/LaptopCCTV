@@ -404,7 +404,7 @@ export function initTheme() {
       icon.className = `bi ${theme === "dark" ? "bi-moon-stars" : "bi-sun"}`;
     });
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", theme === "dark" ? "#050518" : "#f3f4fa");
+    if (meta) meta.setAttribute("content", theme === "dark" ? "#02040a" : "#eef5fb");
   };
   apply(document.documentElement.getAttribute("data-bs-theme") || "dark");
   if (toggle) {

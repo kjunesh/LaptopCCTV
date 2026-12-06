@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow, noarchive">
-  <meta name="theme-color" content="#000052">
+  <meta name="theme-color" content="#02040a">
   <title>Lycandrone Server v3 - Setup Wizard</title>
   <link rel="icon" href="/static/img/favicon.ico" sizes="any">
   <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
@@ -12,36 +12,52 @@
   <link rel="stylesheet" href="/static/vendor/bootstrap/bootstrap.min.css">
   <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
   <link rel="stylesheet" href="/static/css/app.css?v={{ version }}">
+  <link rel="stylesheet" href="/static/css/holo.css?v={{ version }}">
   <style>
     .wizard-step { display: none; }
-    .wizard-step.active { display: block; animation: fadeIn 0.3s ease; }
+    .wizard-step.active { display: block; animation: fadeIn 0.35s var(--holo-ease); }
     @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
     .progress-steps { --step-count: 11; }
     .progress-steps .step-item { flex: 1; text-align: center; position: relative; }
     .progress-steps .step-item::before {
       content: ''; position: absolute; top: 1.25rem; left: 0; right: 0; height: 2px;
-      background: var(--border); z-index: 0;
+      background: linear-gradient(90deg, transparent, var(--border-strong), transparent);
+      z-index: 0;
     }
     .progress-steps .step-item:first-child::before { left: 50%; }
     .progress-steps .step-item:last-child::before { right: 50%; }
     .progress-steps .step-circle {
-      width: 2.5rem; height: 2.5rem; border-radius: 50%; background: var(--secondary);
-      border: 3px solid var(--background); display: inline-flex; align-items: center; justify-content: center;
-      font-weight: 600; color: var(--secondary-foreground); position: relative; z-index: 1;
-      transition: all 0.3s ease;
+      width: 2.5rem; height: 2.5rem; border-radius: 50%; background: var(--surface-2);
+      border: 2px solid var(--border-strong); display: inline-flex; align-items: center; justify-content: center;
+      font-weight: 600; color: var(--text-muted); position: relative; z-index: 1;
+      font-family: var(--mono); transition: all 0.3s ease;
     }
-    .progress-steps .step-item.completed .step-circle { background: var(--success); color: var(--success-foreground); }
-    .progress-steps .step-item.active .step-circle { background: var(--primary); color: var(--primary-foreground); box-shadow: 0 0 0 4px var(--primary-foreground); }
-    .progress-steps .step-label { font-size: 0.7rem; margin-top: 0.5rem; color: var(--muted-foreground); white-space: nowrap; }
+    .progress-steps .step-item.completed .step-circle {
+      background: var(--success); border-color: var(--success); color: #02141f;
+      box-shadow: 0 0 16px rgba(47, 227, 164, 0.35);
+    }
+    .progress-steps .step-item.active .step-circle {
+      background: var(--accent); border-color: var(--accent); color: #02141f;
+      box-shadow: 0 0 0 4px rgba(41, 216, 255, 0.15), 0 0 24px rgba(41, 216, 255, 0.5);
+    }
+    .progress-steps .step-label { font-size: 0.7rem; margin-top: 0.5rem; color: var(--text-muted); white-space: nowrap; }
     .progress-steps .step-item.completed .step-label,
-    .progress-steps .step-item.active .step-label { color: var(--foreground); font-weight: 500; }
-    .camera-card { border: 2px solid var(--border); border-radius: var(--radius); transition: all 0.2s; }
-    .camera-card.selected { border-color: var(--primary); background: var(--primary-foreground); }
-    .camera-card:hover { border-color: var(--primary); }
+    .progress-steps .step-item.active .step-label { color: var(--bs-body-color); font-weight: 500; }
+    .camera-card {
+      border: 1px solid var(--border-strong); border-radius: var(--radius);
+      background: linear-gradient(150deg, rgba(41, 216, 255, 0.05), transparent 55%), var(--surface-2);
+      transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    .camera-card.selected {
+      border-color: var(--accent);
+      background: rgba(41, 216, 255, 0.08);
+      box-shadow: 0 0 26px rgba(41, 216, 255, 0.18), inset 0 0 24px rgba(41, 216, 255, 0.05);
+    }
+    .camera-card:hover { border-color: var(--accent); transform: translateY(-2px); }
     .zone-canvas { cursor: crosshair; touch-action: none; }
-    .password-meter .meter-track { height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
+    .password-meter .meter-track { height: 4px; background: var(--surface-3); border-radius: 2px; overflow: hidden; }
     .password-meter .meter-track span { display: block; height: 100%; width: 0%; transition: width 0.3s, background 0.3s; }
-    .password-meter.weak .meter-track span { width: 25%; background: var(--destructive); }
+    .password-meter.weak .meter-track span { width: 25%; background: var(--danger); }
     .password-meter.fair .meter-track span { width: 50%; background: var(--warning); }
     .password-meter.good .meter-track span { width: 75%; background: var(--info); }
     .password-meter.strong .meter-track span { width: 100%; background: var(--success); }
@@ -587,6 +603,7 @@
   </main>
 
   <script src="/static/vendor/bootstrap/bootstrap.bundle.min.js"></script>
+  <script type="module" src="/static/js/holo.js?v={{ version }}"></script>
   <script src="/static/js/setup-wizard.js?v={{ version }}"></script>
 </body>
 </html>

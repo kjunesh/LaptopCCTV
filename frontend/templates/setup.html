@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow, noarchive">
-  <meta name="theme-color" content="#000052">
+  <meta name="theme-color" content="#02040a">
   <title>Set up Lycandrone Server</title>
   <link rel="icon" href="/static/img/favicon.ico" sizes="any">
   <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="/static/vendor/bootstrap/bootstrap.min.css">
   <link rel="stylesheet" href="/static/vendor/bootstrap-icons/bootstrap-icons.min.css">
   <link rel="stylesheet" href="/static/css/app.css?v={{ version }}">
+  <link rel="stylesheet" href="/static/css/holo.css?v={{ version }}">
 </head>
 <body class="auth-page" data-token-path="{{ token_path }}" data-data-dir="{{ data_dir }}">
   <div class="auth-backdrop" aria-hidden="true">
@@ -117,5 +118,6 @@
   </main>
 
   <script src="/static/js/setup.js?v={{ version }}"></script>
+  <script type="module" src="/static/js/holo.js?v={{ version }}"></script>
 </body>
 </html>
