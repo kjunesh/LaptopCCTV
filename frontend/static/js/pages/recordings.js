@@ -100,6 +100,18 @@ export async function init(ctx) {
         </div>
       </div>
 
+      ${isAdmin ? `
+        <div class="bulk-bar d-flex flex-wrap align-items-center gap-3 px-3 py-2 border-bottom">
+          <div class="form-check mb-0">
+            <input class="form-check-input" type="checkbox" id="recordingsSelectAll">
+            <label class="form-check-label small" for="recordingsSelectAll">Select this page</label>
+          </div>
+          <button class="btn btn-ghost btn-sm text-danger" type="button" id="recordingsBulkDelete" disabled>
+            <i class="bi bi-trash3 me-1"></i>Delete selected <span id="recordingsSelectedCount">(0)</span>
+          </button>
+          <span class="small text-muted-soft">Recordings still being written are skipped.</span>
+        </div>` : ""}
+
       <div id="recordingsBody">
         <div class="empty-state"><div class="spinner-border text-primary" role="status"></div><p class="mt-3">Loading recordings…</p></div>
       </div>
@@ -110,6 +122,30 @@ export async function init(ctx) {
   const pagination = byId("recordingsPagination");
   let requestId = 0;
   let currentItems = [];
+  const selected = new Set();
+
+  function clearSelection() {
+    selected.clear();
+    refreshSelectionUi();
+  }
+
+  function refreshSelectionUi() {
+    const button = byId("recordingsBulkDelete");
+    if (!button) return;
+    button.disabled = selected.size === 0;
+    byId("recordingsSelectedCount").textContent = String(selected.size);
+    const selectable = currentItems.filter((item) => !["recording", "processing"].includes(item.status));
+    const all = selectable.length > 0 && selectable.every((item) => selected.has(item.id));
+    const some = selectable.some((item) => selected.has(item.id));
+    const selectAll = byId("recordingsSelectAll");
+    selectAll.checked = all;
+    selectAll.indeterminate = some && !all;
+    const headerSelect = byId("recordingsHeaderSelect");
+    if (headerSelect) {
+      headerSelect.checked = all;
+      headerSelect.indeterminate = some && !all;
+    }
+  }
 
   function filters() {
     const params = new URLSearchParams();
@@ -163,7 +199,9 @@ export async function init(ctx) {
       ? `<button class="p-0 border-0 bg-transparent" type="button" data-action="thumbnail" data-url="${ctx.esc(item.thumbnail_url)}" data-title="${ctx.esc(item.file || "Recording")}" title="Preview thumbnail"><img class="thumb" src="${ctx.esc(item.thumbnail_url)}" alt="Recording thumbnail" loading="lazy"></button>`
       : '<div class="thumb-fallback"><i class="bi bi-film"></i></div>';
     const date = ctx.formatDate(item.started_at);
+    const selectable = !["recording", "processing"].includes(item.status);
     return `<tr data-id="${item.id}">
+      ${isAdmin ? `<td><input class="form-check-input recording-select" type="checkbox" value="${item.id}" aria-label="Select recording" ${selectable ? "" : 'disabled title="Recording in progress"'}></td>` : ""}
       <td>${thumb}</td>
       <td>
         <div class="fw-semibold">${ctx.esc(date)}</div>
@@ -198,16 +236,21 @@ export async function init(ctx) {
           : "Recordings will appear here once the recorder has captured footage."
       );
       pagination.innerHTML = "";
+      refreshSelectionUi();
       return;
     }
     body.innerHTML = `<div class="table-responsive">
       <table class="table table-hover align-middle">
         <thead>
-          <tr><th>Preview</th><th>Started</th><th>Duration</th><th>Size</th><th>Mode</th><th>Status</th><th class="text-end">Actions</th></tr>
+          <tr>${isAdmin ? '<th style="width: 2.5rem;"><input class="form-check-input" type="checkbox" id="recordingsHeaderSelect" aria-label="Select all recordings on this page"></th>' : ""}<th>Preview</th><th>Started</th><th>Duration</th><th>Size</th><th>Mode</th><th>Status</th><th class="text-end">Actions</th></tr>
         </thead>
         <tbody>${items.map(rowHtml).join("")}</tbody>
       </table>
     </div>`;
+    body.querySelectorAll(".recording-select").forEach((box) => {
+      box.checked = selected.has(Number(box.value));
+    });
+    refreshSelectionUi();
     pagination.innerHTML = ctx.paginationHtml(payload.page || 1, payload.pages || 1, payload.total || 0);
   }
 
@@ -261,6 +304,54 @@ export async function init(ctx) {
     }
   }
 
+  function setPageSelection(checked) {
+    for (const item of currentItems) {
+      if (["recording", "processing"].includes(item.status)) continue;
+      if (checked) selected.add(item.id);
+      else selected.delete(item.id);
+    }
+    body.querySelectorAll(".recording-select").forEach((box) => { box.checked = checked && !box.disabled; });
+    refreshSelectionUi();
+  }
+
+  body.addEventListener("change", (event) => {
+    const box = event.target.closest(".recording-select");
+    if (!box) return;
+    const id = Number(box.value);
+    if (box.checked) selected.add(id);
+    else selected.delete(id);
+    refreshSelectionUi();
+  });
+
+  byId("recordingsSelectAll")?.addEventListener("change", (event) => setPageSelection(event.target.checked));
+  byId("recordingsHeaderSelect")?.addEventListener("change", (event) => setPageSelection(event.target.checked));
+
+  async function deleteSelected() {
+    const ids = [...selected];
+    if (!ids.length) return;
+    const confirmed = await ctx.confirmDialog({
+      title: `Delete ${ids.length} recording${ids.length === 1 ? "" : "s"}?`,
+      message: "The selected recordings and their thumbnails will be permanently removed. Recordings still being written are skipped.",
+      confirmText: `Delete ${ids.length}`,
+      danger: true,
+    });
+    if (!confirmed) return;
+    const button = byId("recordingsBulkDelete");
+    ctx.setBusy(button, true, "");
+    try {
+      const result = await ctx.api("/api/recordings/delete", { method: "POST", body: { ids } });
+      ctx.toast(`Deleted ${result.deleted ?? ids.length} recording${ids.length === 1 ? "" : "s"}.`, "success");
+      selected.clear();
+      load();
+    } catch (error) {
+      ctx.toast(error.message, "danger");
+    } finally {
+      ctx.setBusy(button, false);
+    }
+  }
+
+  byId("recordingsBulkDelete")?.addEventListener("click", deleteSelected);
+
   body.addEventListener("click", (event) => {
     const button = event.target.closest("[data-action]");
     if (!button) return;
@@ -292,6 +383,7 @@ export async function init(ctx) {
     const page = Number(button.dataset.pageNumber);
     if (!page || page < 1) return;
     state.page = page;
+    clearSelection();
     load();
   });
 
@@ -304,6 +396,7 @@ export async function init(ctx) {
         timer = setTimeout(() => {
           state.q = event.target.value.trim();
           state.page = 1;
+          clearSelection();
           load();
         }, 320);
       };
@@ -320,6 +413,7 @@ export async function init(ctx) {
     byId(id).addEventListener("change", (event) => {
       state[key] = event.target.value;
       state.page = 1;
+      clearSelection();
       load();
     });
   }
@@ -338,6 +432,7 @@ export async function init(ctx) {
     byId("filterCamera").value = "";
     byId("filterFrom").value = "";
     byId("filterTo").value = "";
+    clearSelection();
     load();
   });
 

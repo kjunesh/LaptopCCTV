@@ -23,6 +23,7 @@ function eventCard(item, ctx, isAdmin) {
         <span>${ctx.esc(ctx.timeAgo(item.occurred_at))}</span>
       </div>
       <div class="event-actions">
+        ${isAdmin ? `<label class="form-check mb-0"><input class="form-check-input event-select" type="checkbox" value="${item.id}" aria-label="Select motion event"></label>` : ""}
         ${alertBadge}
         <div class="d-flex gap-1">
           ${item.recording_id ? '<button class="btn btn-ghost btn-sm" type="button" data-action="play" title="Play linked recording"><i class="bi bi-play-fill"></i></button>' : ""}
@@ -46,6 +47,25 @@ export async function init(ctx) {
   };
   let requestId = 0;
   let currentItems = [];
+  const selected = new Set();
+
+  function clearSelection() {
+    selected.clear();
+    refreshSelectionUi();
+  }
+
+  function refreshSelectionUi() {
+    const button = byId("eventsBulkDelete");
+    if (!button) return;
+    button.disabled = selected.size === 0;
+    byId("eventsSelectedCount").textContent = String(selected.size);
+    const visible = currentItems.map((item) => item.id);
+    const all = visible.length > 0 && visible.every((id) => selected.has(id));
+    const some = visible.some((id) => selected.has(id));
+    const selectAll = byId("eventsSelectAll");
+    selectAll.checked = all;
+    selectAll.indeterminate = some && !all;
+  }
 
   content.innerHTML = `
     <section class="page-head">
@@ -95,6 +115,18 @@ export async function init(ctx) {
         <div class="ms-auto small text-muted-soft align-self-center" id="eventCount"></div>
       </div>
     </div>
+
+    ${isAdmin ? `
+      <div class="bulk-bar d-flex flex-wrap align-items-center gap-3 mb-3">
+        <div class="form-check mb-0">
+          <input class="form-check-input" type="checkbox" id="eventsSelectAll">
+          <label class="form-check-label small" for="eventsSelectAll">Select this page</label>
+        </div>
+        <button class="btn btn-ghost btn-sm text-danger" type="button" id="eventsBulkDelete" disabled>
+          <i class="bi bi-trash3 me-1"></i>Delete selected <span id="eventsSelectedCount">(0)</span>
+        </button>
+        <span class="small text-muted-soft">Motion events and their snapshots are removed permanently.</span>
+      </div>` : ""}
 
     <div id="eventsBody">
       <div class="empty-state"><div class="spinner-border text-primary" role="status"></div><p class="mt-3">Loading motion events…</p></div>
@@ -150,9 +182,14 @@ export async function init(ctx) {
           : "When the motion detector triggers, an event with a snapshot will appear here."
       );
       pagination.innerHTML = "";
+      refreshSelectionUi();
       return;
     }
     body.innerHTML = `<div class="event-grid">${items.map((item) => eventCard(item, ctx, isAdmin)).join("")}</div>`;
+    body.querySelectorAll(".event-select").forEach((box) => {
+      box.checked = selected.has(Number(box.value));
+    });
+    refreshSelectionUi();
     pagination.innerHTML = ctx.paginationHtml(payload.page || 1, payload.pages || 1, payload.total || 0);
   }
 
@@ -220,6 +257,50 @@ export async function init(ctx) {
     }
   }
 
+  body.addEventListener("change", (event) => {
+    const box = event.target.closest(".event-select");
+    if (!box) return;
+    const id = Number(box.value);
+    if (box.checked) selected.add(id);
+    else selected.delete(id);
+    refreshSelectionUi();
+  });
+
+  byId("eventsSelectAll")?.addEventListener("change", (event) => {
+    for (const item of currentItems) {
+      if (event.target.checked) selected.add(item.id);
+      else selected.delete(item.id);
+    }
+    body.querySelectorAll(".event-select").forEach((box) => { box.checked = event.target.checked; });
+    refreshSelectionUi();
+  });
+
+  async function deleteSelected() {
+    const ids = [...selected];
+    if (!ids.length) return;
+    const confirmed = await ctx.confirmDialog({
+      title: `Delete ${ids.length} motion event${ids.length === 1 ? "" : "s"}?`,
+      message: "The selected events and their snapshots will be permanently deleted. Linked recordings are kept.",
+      confirmText: `Delete ${ids.length}`,
+      danger: true,
+    });
+    if (!confirmed) return;
+    const button = byId("eventsBulkDelete");
+    ctx.setBusy(button, true, "");
+    try {
+      const result = await ctx.api("/api/events/delete", { method: "POST", body: { ids } });
+      ctx.toast(`Deleted ${result.deleted ?? ids.length} motion event${ids.length === 1 ? "" : "s"}.`, "success");
+      selected.clear();
+      load();
+    } catch (error) {
+      ctx.toast(error.message, "danger");
+    } finally {
+      ctx.setBusy(button, false);
+    }
+  }
+
+  byId("eventsBulkDelete")?.addEventListener("click", deleteSelected);
+
   body.addEventListener("click", (event) => {
     const button = event.target.closest("[data-action]");
     if (!button) return;
@@ -239,6 +320,7 @@ export async function init(ctx) {
     const page = Number(button.dataset.pageNumber);
     if (!page || page < 1) return;
     state.page = page;
+    clearSelection();
     load();
     body.scrollIntoView({ behavior: "smooth", block: "start" });
   });
@@ -252,6 +334,7 @@ export async function init(ctx) {
     byId(id).addEventListener("change", (event) => {
       state[key] = event.target.value;
       state.page = 1;
+      clearSelection();
       load();
     });
   }
@@ -266,6 +349,7 @@ export async function init(ctx) {
     byId("eventAlerted").value = "";
     byId("eventFrom").value = "";
     byId("eventTo").value = "";
+    clearSelection();
     load();
   });
 
