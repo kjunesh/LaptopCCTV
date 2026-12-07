@@ -62,41 +62,41 @@ async function decodeFrame(blob) {
 
 function cameraCard(meta, isPrimary) {
   return `<div class="video-card camera-card" id="cameraCard_${meta.id}" data-camera="${meta.id}">
-    <div class="video-top">
-      <span class="badge-soft muted" id="liveBadge_${meta.id}"><span class="status-dot status-dot-muted"></span>Connecting</span>
-      <span class="badge-soft muted" id="cameraBadge_${meta.id}">${meta.label} camera</span>
-      <span class="badge-soft muted" id="recBadge_${meta.id}">${isPrimary ? "Idle" : "Live view only"}</span>
-      <div class="video-top-spacer"></div>
-      <span class="badge-soft muted" id="clock_${meta.id}">--:--:--</span>
-    </div>
     <div class="video-stage" id="videoStage_${meta.id}">
       <canvas id="videoCanvas_${meta.id}" width="1280" height="720" aria-label="${meta.label} camera video"></canvas>
+      <div class="video-top">
+        <span class="badge-soft muted" id="liveBadge_${meta.id}"><span class="status-dot status-dot-muted"></span>Connecting</span>
+        <span class="badge-soft muted" id="cameraBadge_${meta.id}">${meta.label} camera</span>
+        <span class="badge-soft muted" id="recBadge_${meta.id}">${isPrimary ? "Idle" : "Live view only"}</span>
+        <div class="video-top-spacer"></div>
+        <span class="badge-soft muted" id="clock_${meta.id}">--:--:--</span>
+      </div>
       <div class="video-idle" id="videoIdle_${meta.id}">
         <div class="idle-icon"><i class="bi bi-camera-video${isPrimary ? "" : "-fill"}"></i></div>
         <h3>${isPrimary ? "Connecting to the primary camera" : "Secondary camera is off"}</h3>
         <p id="videoIdleText_${meta.id}">${isPrimary ? "The live stream will appear here as soon as the camera produces frames." : "Enable the secondary camera in Settings to see this feed."}</p>
       </div>
-    </div>
-    <div class="video-controls">
-      ${isPrimary ? `<button class="video-btn" type="button" id="audioBtn" aria-pressed="false" title="Enable live audio">
-        <i class="bi bi-volume-mute"></i><span class="label">Audio off</span>
-      </button>
-      <button class="video-btn" type="button" id="talkBtn" aria-pressed="false" title="Click to talk through the remote speakers">
-        <i class="bi bi-mic"></i><span class="label">Talk</span>
-      </button>
-      <button class="video-btn" type="button" id="qualityBtn" title="Switch both feeds between high and low bandwidth">
-        <i class="bi bi-badge-hd"></i><span class="label" id="qualityLabel">HD</span>
-      </button>` : ""}
-      <button class="video-btn" type="button" data-snapshot="${meta.id}" title="Save a ${meta.label.toLowerCase()} camera snapshot">
-        <i class="bi bi-camera"></i><span class="label">Snapshot</span>
-      </button>
-      <span class="spacer"></span>
-      <button class="video-btn" type="button" data-zoom="${meta.id}" title="Cycle digital zoom">
-        <i class="bi bi-zoom-in"></i><span class="label" id="zoomLabel_${meta.id}">1x</span>
-      </button>
-      <button class="video-btn" type="button" data-fullscreen="${meta.id}" title="Toggle full screen">
-        <i class="bi bi-arrows-fullscreen"></i><span class="label">Full screen</span>
-      </button>
+      <div class="video-controls">
+        ${isPrimary ? `<button class="video-btn" type="button" id="audioBtn" aria-pressed="false" title="Enable live audio">
+          <i class="bi bi-volume-mute"></i><span class="label">Audio off</span>
+        </button>
+        <button class="video-btn" type="button" id="talkBtn" aria-pressed="false" title="Click to talk through the remote speakers">
+          <i class="bi bi-mic"></i><span class="label">Talk</span>
+        </button>
+        <button class="video-btn" type="button" id="qualityBtn" title="Switch both feeds between high and low bandwidth">
+          <i class="bi bi-badge-hd"></i><span class="label" id="qualityLabel">HD</span>
+        </button>` : ""}
+        <button class="video-btn" type="button" data-snapshot="${meta.id}" title="Save a ${meta.label.toLowerCase()} camera snapshot">
+          <i class="bi bi-camera"></i><span class="label">Snapshot</span>
+        </button>
+        <span class="spacer"></span>
+        <button class="video-btn" type="button" data-zoom="${meta.id}" title="Cycle digital zoom">
+          <i class="bi bi-zoom-in"></i><span class="label" id="zoomLabel_${meta.id}">1x</span>
+        </button>
+        <button class="video-btn" type="button" data-fullscreen="${meta.id}" title="Toggle full screen">
+          <i class="bi bi-arrows-fullscreen"></i><span class="label">Full screen</span>
+        </button>
+      </div>
     </div>
     <div class="live-statusbar">
       <span><strong id="fps_${meta.id}">0</strong> fps</span>
