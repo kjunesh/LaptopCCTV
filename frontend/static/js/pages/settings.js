@@ -301,15 +301,18 @@ export async function init(ctx) {
           <div class="settings-card settings-section" data-section="alerts">
             <div class="settings-card-head">
               <h3><i class="bi bi-bell me-2"></i>Motion alerts</h3>
-              <p>Send Telegram messages and email notifications with an optional snapshot.</p>
+              <p>Send alerts through your WhatsApp webhook, Telegram or email, with an optional snapshot.</p>
             </div>
             <div class="row g-3">
               ${checkField("alerts.telegram_enabled", "Telegram alerts", "Requires a bot token and chat ID from @BotFather.", "col-sm-6 col-xl-3")}
               ${checkField("alerts.email_enabled", "Email alerts", "Send through your SMTP provider.", "col-sm-6 col-xl-3")}
-              ${checkField("alerts.attach_snapshot", "Attach snapshot", "Include the motion JPEG with the alert.", "col-sm-6 col-xl-3")}
+              ${checkField("alerts.whatsapp_enabled", "WhatsApp webhook", "POST the motion event to your own flow (n8n, Home Assistant, make.com) which sends it to WhatsApp.", "col-sm-6 col-xl-3")}
+              ${checkField("alerts.attach_snapshot", "Attach snapshot", "Include the motion JPEG with alerts and webhooks.", "col-sm-6 col-xl-3")}
               ${numField("alerts.cooldown_seconds", "Alert cooldown (seconds)", 30, 86400, 1, "Minimum gap between alerts.")}
               ${secretField("alerts.telegram_token", "Telegram bot token", "Stored encrypted at rest only as a secret value; masked in this UI.")}
               ${textField("alerts.telegram_chat_id", "Telegram chat ID", "Your numeric chat ID or @channel name.", "123456789")}
+              ${textField("alerts.whatsapp_webhook_url", "WhatsApp webhook URL", "Your automation endpoint. It receives JSON with the event, dashboard link and a base64 snapshot.", "https://hooks.example.com/whatsapp", "col-12", "url")}
+              ${secretField("alerts.whatsapp_webhook_secret", "Webhook signing secret", "Optional. Adds an X-Lycandrone-Signature HMAC header so your flow can verify the request.")}
               <div class="col-12"><hr class="hr-soft my-1"></div>
               ${textField("alerts.smtp_host", "SMTP host", "", "smtp.example.com")}
               ${numField("alerts.smtp_port", "SMTP port", 1, 65535, 1, "587 for STARTTLS, 465 for SSL.")}
@@ -325,6 +328,7 @@ export async function init(ctx) {
             </div>
             <div class="d-flex flex-wrap gap-2 mt-3">
               <button class="btn btn-ghost btn-sm" type="button" data-test-alert="telegram"><i class="bi bi-send me-2"></i>Send test Telegram</button>
+              <button class="btn btn-ghost btn-sm" type="button" data-test-alert="whatsapp"><i class="bi bi-whatsapp me-2"></i>Send test WhatsApp webhook</button>
               <button class="btn btn-ghost btn-sm" type="button" data-test-alert="email"><i class="bi bi-envelope me-2"></i>Send test email</button>
             </div>
           </div>

@@ -1,8 +1,12 @@
-"""Motion alerts via Telegram and email, with optional snapshot attachments."""
+"""Motion alerts via WhatsApp webhook, Telegram and email, with optional snapshots."""
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import html
+import json
 import logging
 import smtplib
 import ssl
@@ -48,7 +52,11 @@ class AlertService:
         """Called from the recorder thread; dispatch without blocking capture."""
 
         alerts = self.settings.get().alerts
-        if not (alerts.telegram_enabled or alerts.email_enabled):
+        if not (
+            alerts.telegram_enabled
+            or alerts.email_enabled
+            or alerts.whatsapp_enabled
+        ):
             LOG.debug("Motion event %s has alerts disabled", payload.get("event_id"))
             return
         now = time.monotonic()
@@ -102,6 +110,10 @@ class AlertService:
         if alerts.email_enabled:
             ok, detail = self._send_email(alerts, message, snapshot if alerts.attach_snapshot else None)
             (successes if ok else failures).append(f"email: {detail}")
+
+        if alerts.whatsapp_enabled:
+            ok, detail = self._send_whatsapp_webhook(alerts, payload, message, snapshot)
+            (successes if ok else failures).append(f"whatsapp: {detail}")
 
         with self._lock:
             if successes:
@@ -190,6 +202,54 @@ class AlertService:
         except Exception as exc:
             return False, f"{type(exc).__name__}: {exc}"
 
+    # ------------------------------------------------------- whatsapp webhook
+    def _send_whatsapp_webhook(
+        self,
+        alerts: AlertSettings,
+        payload: dict,
+        message: str,
+        snapshot: Optional[Path],
+        event_type: str = "motion",
+    ) -> tuple[bool, str]:
+        """POST a self-contained event to a webhook that forwards to WhatsApp."""
+
+        url = alerts.whatsapp_webhook_url.strip()
+        if not url:
+            return False, "webhook URL is missing"
+        body: dict = {
+            "type": event_type,
+            "event_id": payload.get("event_id"),
+            "camera": payload.get("camera_name") or "Camera",
+            "camera_id": payload.get("camera_id"),
+            "occurred_at": payload.get("occurred_at") or datetime.now().isoformat(timespec="seconds"),
+            "area_percent": payload.get("area_percent"),
+            "message": message,
+            "dashboard": f"{public_base_url(self.startup)}/events",
+        }
+        if snapshot is not None and alerts.attach_snapshot:
+            try:
+                body["snapshot"] = {
+                    "filename": snapshot.name,
+                    "content_type": "image/jpeg",
+                    "base64": base64.b64encode(snapshot.read_bytes()).decode("ascii"),
+                }
+            except OSError as exc:
+                LOG.warning("Could not attach snapshot to WhatsApp webhook: %s", exc)
+        raw = json.dumps(body, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        secret = alerts.whatsapp_webhook_secret.strip()
+        if secret:
+            signature = hmac.new(secret.encode("utf-8"), raw, hashlib.sha256).hexdigest()
+            headers["X-Lycandrone-Signature"] = f"sha256={signature}"
+        try:
+            with httpx.Client(timeout=20.0) as client:
+                response = client.post(url, content=raw, headers=headers)
+            if 200 <= response.status_code < 300:
+                return True, f"webhook delivered ({response.status_code})"
+            return False, f"Webhook rejected the request ({response.status_code}): {response.text[:200]}"
+        except Exception as exc:
+            return False, f"{type(exc).__name__}: {exc}"
+
     # ------------------------------------------------------------------- email
     def _send_email(
         self, alerts: AlertSettings, message: str, snapshot: Optional[Path]
@@ -254,7 +314,18 @@ class AlertService:
             if not (alerts.smtp_host and alerts.smtp_to and (alerts.smtp_from or alerts.smtp_user)):
                 return False, "Email is not configured"
             return self._send_email(alerts, message, None)
-        return False, "channel must be 'telegram' or 'email'"
+        if channel == "whatsapp":
+            if not alerts.whatsapp_webhook_url:
+                return False, "WhatsApp webhook is not configured"
+            test_payload = {
+                "type": "test",
+                "event_id": None,
+                "camera_name": "Test camera",
+                "occurred_at": datetime.now().isoformat(timespec="seconds"),
+                "area_percent": None,
+            }
+            return self._send_whatsapp_webhook(alerts, test_payload, message, None, event_type="test")
+        return False, "channel must be 'telegram', 'email' or 'whatsapp'"
 
     def status(self) -> dict:
         alerts = self.settings.get().alerts
@@ -262,6 +333,7 @@ class AlertService:
             return {
                 "telegram_enabled": alerts.telegram_enabled,
                 "email_enabled": alerts.email_enabled,
+                "whatsapp_enabled": alerts.whatsapp_enabled,
                 "cooldown_seconds": alerts.cooldown_seconds,
                 "sent": self._sent,
                 "failed": self._failed,

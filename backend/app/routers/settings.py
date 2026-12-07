@@ -184,8 +184,8 @@ async def test_alert(
 ) -> dict[str, Any]:
     services = get_services(request)
     channel = str(payload.get("channel", "")).strip()
-    if channel not in {"telegram", "email"}:
-        raise HTTPException(status_code=400, detail="channel must be 'telegram' or 'email'")
+    if channel not in {"telegram", "email", "whatsapp"}:
+        raise HTTPException(status_code=400, detail="channel must be 'telegram', 'email' or 'whatsapp'")
     ok, detail = await run_in_threadpool(services.alerts.send_test, channel)
     audit_action(request, "alert.test", f"{channel}: {'success' if ok else 'failure'}")
     return {"ok": ok, "channel": channel, "message": detail}

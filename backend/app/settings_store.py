@@ -32,6 +32,7 @@ MASK = "********"
 SECRET_PATHS = (
     "alerts.telegram_token",
     "alerts.smtp_password",
+    "alerts.whatsapp_webhook_secret",
     "ddns.token",
     "ddns.password",
     "backup.config",
@@ -254,6 +255,9 @@ class AlertSettings(BaseModel):
     smtp_from: str = ""
     smtp_to: str = ""
     smtp_security: Literal["starttls", "ssl", "none"] = "starttls"
+    whatsapp_enabled: bool = False
+    whatsapp_webhook_url: str = ""
+    whatsapp_webhook_secret: str = ""
     cooldown_seconds: int = Field(300, ge=30, le=86400)
     attach_snapshot: bool = True
 
@@ -277,12 +281,27 @@ class AlertSettings(BaseModel):
             raise ValueError("smtp_from must be a valid email address")
         return value
 
+    @field_validator("whatsapp_webhook_url")
+    @classmethod
+    def _whatsapp_url(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            return ""
+        if len(value) > 500:
+            raise ValueError("WhatsApp webhook URL is too long")
+        parsed = urlparse(value)
+        if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("WhatsApp webhook URL must start with http:// or https://")
+        return value
+
     @model_validator(mode="after")
     def _required(self) -> "AlertSettings":
         if self.telegram_enabled and (not self.telegram_token or not self.telegram_chat_id):
             raise ValueError("Telegram alerts require a bot token and chat ID")
         if self.email_enabled and not (self.smtp_host and self.smtp_to and self.smtp_from):
             raise ValueError("Email alerts require SMTP host, sender and at least one recipient")
+        if self.whatsapp_enabled and not self.whatsapp_webhook_url:
+            raise ValueError("WhatsApp webhook alerts require a webhook URL")
         return self
 
 

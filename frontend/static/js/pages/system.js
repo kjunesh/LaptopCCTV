@@ -228,7 +228,7 @@ export async function init(ctx) {
     const audio = payload.audio || {};
     const audioOk = Boolean(health.audio_capturing);
     const recording = payload.recording || {};
-    const alertsEnabled = Boolean(alerts.telegram_enabled || alerts.email_enabled);
+    const alertsEnabled = Boolean(alerts.telegram_enabled || alerts.email_enabled || alerts.whatsapp_enabled);
     const alertsOk = alertsEnabled ? Number(alerts.failed || 0) === 0 : true;
     byId("healthGrid").innerHTML = [
       healthTile("Database", databaseOk, databaseOk ? "Connected" : "Unavailable"),

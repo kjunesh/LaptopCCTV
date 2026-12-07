@@ -132,6 +132,15 @@ def test_alert_requirements() -> None:
         AlertSettings(email_enabled=True, smtp_host="smtp.example.com")
     with pytest.raises(ValidationError):
         AlertSettings(smtp_to="not-an-email")
+    with pytest.raises(ValidationError):
+        AlertSettings(whatsapp_enabled=True)
+    with pytest.raises(ValidationError):
+        AlertSettings(whatsapp_webhook_url="ftp://hooks.example.com/whatsapp")
+    whatsapp = AlertSettings(
+        whatsapp_enabled=True,
+        whatsapp_webhook_url="https://hooks.example.com/whatsapp",
+    )
+    assert whatsapp.whatsapp_webhook_url == "https://hooks.example.com/whatsapp"
     valid = AlertSettings(
         email_enabled=True,
         smtp_host="smtp.example.com",
