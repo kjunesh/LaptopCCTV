@@ -1,8 +1,10 @@
 # Alerts
 
-Lycandrone Server can send a notification when motion is detected. Two
+Lycandrone Server can send a notification when motion is detected. Three
 channels are supported independently:
 
+- **WhatsApp webhook** — a signed JSON event is POSTed to your own automation
+  flow (n8n, Home Assistant, make.com) which sends it to WhatsApp.
 - **Telegram** — a bot sends a message or photo to a chat, group or channel.
 - **Email** — SMTP with STARTTLS, implicit SSL or no encryption, with an
   optional inline snapshot.
@@ -59,6 +61,57 @@ and 4000 for text.
 do not reuse the token elsewhere, and revoke it with BotFather if leaked.
 Snapshots leave the laptop and are stored by Telegram.
 
+## Configure WhatsApp (n8n + Meta Cloud API)
+
+This is true automatic delivery using free tiers: n8n self-hosted/free cloud and
+Meta's WhatsApp Business Cloud API free allowance. You need a Meta app with
+WhatsApp enabled, a permanent access token, a Phone Number ID and the recipient
+phone number.
+
+1. In Meta for Developers, create an app with the **WhatsApp** product. Copy the
+   **Phone Number ID** and generate a **temporary/permanent access token**. For
+   production, exchange it for a long-lived token.
+2. Import [n8n-whatsapp-motion.json](n8n-whatsapp-motion.json) into n8n.
+3. In the **Send WhatsApp message** node, select or create a **Header Auth**
+   credential with Name `Authorization` and Value `Bearer <your token>`.
+4. Set n8n environment variables:
+   - `WHATSAPP_PHONE_NUMBER_ID` — from Meta.
+   - `WHATSAPP_TO` — recipient number in E.164 digits, no `+` (e.g. `15551234567`).
+5. Activate the workflow and copy its **Production webhook URL**.
+6. In Lycandrone **Settings → Alerts**, enable **WhatsApp webhook**, paste that
+   URL, optionally set a signing secret, save, then press **Send test WhatsApp
+   webhook**. You should receive the test message.
+
+The webhook receives JSON like this:
+
+```json
+{
+  "type": "motion",
+  "event_id": 12,
+  "camera": "Front Door",
+  "camera_id": "primary",
+  "occurred_at": "2026-12-08T01:16:20",
+  "area_percent": 3.42,
+  "message": "Motion detected\nCamera: Front Door\n...",
+  "dashboard": "https://your-tailnet:8080/events",
+  "snapshot": { "filename": "snapshot.jpg", "content_type": "image/jpeg", "base64": "..." }
+}
+```
+
+If a signing secret is configured, every POST includes
+`X-Lycandrone-Signature: sha256=<hmac>`. Verify it in your flow with the raw
+request body before acting on it.
+
+The bundled n8n flow sends the text message. To also send the snapshot, add two
+HTTP Request nodes before it: upload the base64 image to
+`/{{PHONE_NUMBER_ID}}/media`, then send a message with `type: image` and the
+returned media ID. The snapshot is only included when **Attach snapshot** is
+enabled.
+
+**Privacy note:** the event text, dashboard URL and snapshot are sent to your
+own automation endpoint and then to Meta. Use a URL you control and keep the
+signing secret private.
+
 ## Configure email
 
 1. Obtain SMTP settings from your provider. Common examples:
@@ -93,7 +146,7 @@ provider.
 
 ## Message contents
 
-Both channels receive:
+All channels receive the same text (the webhook also receives structured fields):
 
 ```text
 Motion detected
@@ -118,6 +171,7 @@ The **Send test** buttons in Settings call:
 POST /api/settings/test-alert
 {"channel": "telegram"}
 {"channel": "email"}
+{"channel": "whatsapp"}
 ```
 
 The response is `{"ok": true|false, "channel": ..., "message": "..."}`. Tests
