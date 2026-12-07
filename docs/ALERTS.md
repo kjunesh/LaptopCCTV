@@ -74,9 +74,11 @@ phone number.
 2. Import [n8n-whatsapp-motion.json](n8n-whatsapp-motion.json) into n8n.
 3. In the **Send WhatsApp message** node, select or create a **Header Auth**
    credential with Name `Authorization` and Value `Bearer <your token>`.
-4. Set n8n environment variables:
-   - `WHATSAPP_PHONE_NUMBER_ID` — from Meta.
-   - `WHATSAPP_TO` — recipient number in E.164 digits, no `+` (e.g. `15551234567`).
+4. Still in that node, replace `REPLACE_WITH_PHONE_NUMBER_ID` in the URL with
+   the Meta Phone Number ID and `REPLACE_WITH_RECIPIENT_DIGITS` in the body
+   with your WhatsApp number in E.164 digits (no `+`, e.g. `15551234567`).
+   n8n 2.x blocks `$env` in expressions by default, so these are plain values
+   you edit directly.
 5. Activate the workflow and copy its **Production webhook URL**.
 6. In Lycandrone **Settings → Alerts**, enable **WhatsApp webhook**, paste that
    URL, optionally set a signing secret, save, then press **Send test WhatsApp

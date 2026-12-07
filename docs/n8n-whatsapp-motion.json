@@ -18,11 +18,11 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "=https://graph.facebook.com/v21.0/{{ $env.WHATSAPP_PHONE_NUMBER_ID }}/messages",
+        "url": "https://graph.facebook.com/v21.0/REPLACE_WITH_PHONE_NUMBER_ID/messages",
         "authentication": "genericHeaderAuth",
         "sendBody": true,
         "contentType": "json",
-        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $env.WHATSAPP_TO }}\",\n  \"type\": \"text\",\n  \"text\": { \"body\": {{ JSON.stringify($json.body.message) }} }\n}",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"REPLACE_WITH_RECIPIENT_DIGITS\",\n  \"type\": \"text\",\n  \"text\": { \"body\": {{ JSON.stringify($json.body.message) }} }\n}",
         "options": {}
       },
       "id": "send-whatsapp-message",
