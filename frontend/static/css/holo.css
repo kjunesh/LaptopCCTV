@@ -646,18 +646,31 @@ h1, h2, h3 { letter-spacing: 0.01em; }
   border-top-color: rgba(var(--accent-rgb), 0.14);
 }
 
-/* Keep the camera feed clean: overlay and status text is transparent while
-   playback controls and page headings remain readable. */
+/* Overlay chrome sits outside the feed: badges above, controls below. */
 .video-top,
-.video-top .badge-soft,
-.video-top .badge-soft i,
+.video-controls {
+  position: relative;
+  inset: auto;
+  z-index: 4;
+  flex-wrap: wrap;
+}
+
+.video-top {
+  padding: 0.65rem 0.85rem;
+  background: linear-gradient(180deg, rgba(var(--accent-rgb), 0.06), transparent);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.video-controls {
+  padding: 0.65rem 0.85rem;
+  background: linear-gradient(180deg, rgba(var(--accent-rgb), 0.045), transparent);
+  border-top: 1px solid var(--border-soft);
+}
+
+/* No text inside the video itself. */
 .video-idle h3,
-.video-idle p,
-.live-statusbar,
-.live-statusbar span,
-.live-statusbar strong {
-  color: transparent !important;
-  text-shadow: none !important;
+.video-idle p {
+  display: none;
 }
 
 .side-panel {
