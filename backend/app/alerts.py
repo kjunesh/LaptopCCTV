@@ -57,7 +57,10 @@ def _smtp_error_detail(exc: Exception, alerts: AlertSettings) -> str:
     if isinstance(exc, smtplib.SMTPConnectError):
         return f"Could not connect to {alerts.smtp_host}:{alerts.smtp_port}: {raw}"
     if isinstance(exc, (TimeoutError, socket.timeout, ConnectionError, smtplib.SMTPServerDisconnected)):
-        return f"Connection to the SMTP server failed or timed out: {raw}"
+        detail = f"Connection to the SMTP server failed or timed out: {raw}"
+        if alerts.smtp_provider == "gmail" or "gmail" in alerts.smtp_host.lower():
+            detail += " A wrong password can close the connection; Gmail requires a 16-character app password."
+        return detail
     if isinstance(exc, smtplib.SMTPDataError):
         return f"The mail server rejected the message: {raw}"
     return f"{name}: {raw}"

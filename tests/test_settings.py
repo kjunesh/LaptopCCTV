@@ -178,6 +178,9 @@ def test_smtp_error_hints() -> None:
     detail = _smtp_error_detail(smtplib.SMTPAuthenticationError(535, b"Bad credentials"), outlook)
     assert "oauth2" in detail.lower()
 
+    detail = _smtp_error_detail(smtplib.SMTPServerDisconnected("Connection unexpectedly closed"), gmail)
+    assert "16-character" in detail
+
     assert _smtp_is_transient(smtplib.SMTPResponseException(451, b"temporary"))
     assert _smtp_is_transient(smtplib.SMTPConnectError(421, b"refused"))
     assert not _smtp_is_transient(smtplib.SMTPAuthenticationError(535, b"bad"))
