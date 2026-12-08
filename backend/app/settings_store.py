@@ -255,6 +255,7 @@ class AlertSettings(BaseModel):
     smtp_from: str = ""
     smtp_to: str = ""
     smtp_security: Literal["starttls", "ssl", "none"] = "starttls"
+    smtp_provider: Literal["custom", "gmail", "outlook", "yahoo", "zoho"] = "custom"
     whatsapp_enabled: bool = False
     whatsapp_webhook_url: str = ""
     whatsapp_webhook_secret: str = ""

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import smtplib
+
 import pytest
 from pydantic import ValidationError
 
+from app.alerts import _smtp_error_detail, _smtp_is_transient
 from app.database import Database
 from app.settings_store import (
     MASK,
@@ -126,6 +129,9 @@ def test_security_whitelist_validation() -> None:
 
 def test_alert_requirements() -> None:
     assert AlertSettings().telegram_enabled is False
+    assert AlertSettings().smtp_provider == "custom"
+    with pytest.raises(ValidationError):
+        AlertSettings(smtp_provider="unknown")
     with pytest.raises(ValidationError):
         AlertSettings(telegram_enabled=True)
     with pytest.raises(ValidationError):
@@ -148,6 +154,20 @@ def test_alert_requirements() -> None:
         smtp_to="a@example.com, b@example.com",
     )
     assert valid.smtp_to == "a@example.com, b@example.com"
+
+
+def test_smtp_error_hints() -> None:
+    gmail = AlertSettings(smtp_provider="gmail", smtp_host="smtp.gmail.com")
+    detail = _smtp_error_detail(smtplib.SMTPAuthenticationError(535, b"Bad credentials"), gmail)
+    assert "app password" in detail.lower()
+
+    outlook = AlertSettings(smtp_provider="outlook", smtp_host="smtp.office365.com")
+    detail = _smtp_error_detail(smtplib.SMTPAuthenticationError(535, b"Bad credentials"), outlook)
+    assert "oauth2" in detail.lower()
+
+    assert _smtp_is_transient(smtplib.SMTPResponseException(451, b"temporary"))
+    assert _smtp_is_transient(smtplib.SMTPConnectError(421, b"refused"))
+    assert not _smtp_is_transient(smtplib.SMTPAuthenticationError(535, b"bad"))
 
 
 def test_ddns_requirements() -> None:

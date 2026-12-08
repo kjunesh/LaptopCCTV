@@ -301,7 +301,7 @@ export async function init(ctx) {
           <div class="settings-card settings-section" data-section="alerts">
             <div class="settings-card-head">
               <h3><i class="bi bi-bell me-2"></i>Motion alerts</h3>
-              <p>Send alerts through your WhatsApp webhook, Telegram or email, with an optional snapshot.</p>
+              <p>Send alerts through your WhatsApp webhook, Telegram or email. Email supports provider presets, app passwords and clear error diagnostics.</p>
             </div>
             <div class="row g-3">
               ${checkField("alerts.telegram_enabled", "Telegram alerts", "Requires a bot token and chat ID from @BotFather.", "col-sm-6 col-xl-3")}
@@ -314,6 +314,13 @@ export async function init(ctx) {
               ${textField("alerts.whatsapp_webhook_url", "WhatsApp webhook URL", "Your automation endpoint. It receives JSON with the event, dashboard link and a base64 snapshot.", "https://hooks.example.com/whatsapp", "col-12", "url")}
               ${secretField("alerts.whatsapp_webhook_secret", "Webhook signing secret", "Optional. Adds an X-Lycandrone-Signature HMAC header so your flow can verify the request.")}
               <div class="col-12"><hr class="hr-soft my-1"></div>
+              ${selectField("alerts.smtp_provider", "Mail provider", [
+                { value: "custom", label: "Custom SMTP" },
+                { value: "gmail", label: "Gmail (app password)" },
+                { value: "outlook", label: "Microsoft 365 / Outlook (OAuth2 required)" },
+                { value: "yahoo", label: "Yahoo Mail (app password)" },
+                { value: "zoho", label: "Zoho Mail" },
+              ], "Selecting a provider fills in its SMTP host, port and security.", "col-12")}
               ${textField("alerts.smtp_host", "SMTP host", "", "smtp.example.com")}
               ${numField("alerts.smtp_port", "SMTP port", 1, 65535, 1, "587 for STARTTLS, 465 for SSL.")}
               ${selectField("alerts.smtp_security", "SMTP security", [
@@ -322,7 +329,7 @@ export async function init(ctx) {
                 { value: "none", label: "None (not recommended)" },
               ])}
               ${textField("alerts.smtp_user", "SMTP username", "", "alerts@example.com")}
-              ${secretField("alerts.smtp_password", "SMTP password", "Masked after saving.")}
+              ${secretField("alerts.smtp_password", "SMTP password / app password", "Gmail and Yahoo require an app password. Microsoft 365 retired SMTP basic auth and needs OAuth2.")}
               ${textField("alerts.smtp_from", "From address", "", "cctv@example.com", "col-sm-6 col-xl-4", "email")}
               ${textField("alerts.smtp_to", "Recipients", "Comma-separated email addresses.", "you@example.com", "col-12")}
             </div>
@@ -866,6 +873,25 @@ export async function init(ctx) {
   form.addEventListener("change", (event) => {
     if (loading) return;
     if (event.target.matches("[data-setting]")) markDirty(true);
+    if (event.target.matches('[data-setting="alerts.smtp_provider"]')) {
+      const presets = {
+        gmail: { host: "smtp.gmail.com", port: 587, security: "starttls" },
+        outlook: { host: "smtp.office365.com", port: 587, security: "starttls" },
+        yahoo: { host: "smtp.mail.yahoo.com", port: 587, security: "starttls" },
+        zoho: { host: "smtp.zoho.com", port: 587, security: "starttls" },
+      };
+      const preset = presets[event.target.value];
+      if (preset) {
+        const set = (path, value) => {
+          const input = form.querySelector(`[data-setting="${path}"]`);
+          if (input) input.value = value;
+        };
+        set("alerts.smtp_host", preset.host);
+        set("alerts.smtp_port", preset.port);
+        set("alerts.smtp_security", preset.security);
+        markDirty(true);
+      }
+    }
   });
 
   secretInputs().forEach((input) => {

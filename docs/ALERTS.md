@@ -116,20 +116,22 @@ signing secret private.
 
 ## Configure email
 
-1. Obtain SMTP settings from your provider. Common examples:
+1. Choose a **Mail provider** preset — it fills in the host, port and security:
+   | Provider | Host | Port | Security | Password |
+   | --- | --- | --- | --- | --- |
+   | Gmail | `smtp.gmail.com` | 587 | STARTTLS | 16-character **app password** |
+   | Yahoo | `smtp.mail.yahoo.com` | 587 | STARTTLS | **App password** |
+   | Zoho | `smtp.zoho.com` | 587 | STARTTLS | Account password or app password |
+   | Microsoft 365 / Outlook | `smtp.office365.com` | 587 | STARTTLS | **OAuth2 required** — basic password auth is retired |
+   | Custom | your values | your values | your values | as required |
 
-   | Provider | Host | Port | Security |
-   | --- | --- | --- | --- |
-   | Gmail | `smtp.gmail.com` | 587 | STARTTLS |
-   | Microsoft 365 | `smtp.office365.com` | 587 | STARTTLS |
-   | Fastmail | `smtp.fastmail.com` | 465 | SSL |
-   | Local relay | your server | 25 | none (trusted LAN only) |
-
-2. For Gmail or Microsoft 365, create an **app password**; normal account
-   passwords usually fail when MFA is enabled.
-3. Fill in **SMTP host**, **port**, **security**, **username**, **password**,
-   **from** and **to**. Multiple recipients are comma-separated.
-4. Save and press **Send test**.
+2. For Gmail and Yahoo, enable 2-Step Verification and generate an app password;
+   normal account passwords are rejected. For Microsoft 365, password auth no
+   longer works — use a provider that supports app passwords or move to OAuth2.
+3. Fill in **SMTP username**, **password / app password**, **from** and **to**.
+   Multiple recipients are comma-separated.
+4. Save and press **Send test**. Failures now include an actionable hint (for
+   example “Gmail requires an app password”) instead of a raw exception.
 5. Check spam/junk and the provider's "sent" folder if the test reports success
    but no message arrives.
 
@@ -137,10 +139,12 @@ signing secret private.
 Some providers reject a `from` address they do not own. `to` is validated as a
 comma-separated list.
 
-**How it sends:** the message is multipart (plain text + HTML). If a snapshot is
-attached, it is embedded as a `cid:motion-snapshot` image. The SMTP connection
-times out after 25 seconds. STARTTLS uses the system CA store; SSL uses
-`SMTP_SSL`.
+**How it sends:** the message is multipart (plain text + HTML) with `Date`,
+`Message-ID` and `X-Mailer` headers. If a snapshot is attached, it is embedded
+as a `cid:motion-snapshot` image. The SMTP connection times out after 25 seconds
+and transient network/4xx errors are retried once. STARTTLS uses the system CA
+store; SSL uses `SMTP_SSL`. Authentication failures are translated into hints
+for Gmail, Yahoo and Microsoft 365.
 
 **Privacy note:** snapshots and dashboard links are sent through your mail
 provider. Use a mailbox you control and consider the retention policy of the

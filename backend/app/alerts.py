@@ -9,11 +9,13 @@ import html
 import json
 import logging
 import smtplib
+import socket
 import ssl
 import threading
 import time
 from datetime import datetime
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 from pathlib import Path
 from typing import Optional
 
@@ -25,6 +27,40 @@ from .models import MotionEvent
 from .settings_store import AlertSettings, SettingsStore
 
 LOG = logging.getLogger("laptopcctv.alerts")
+
+
+def _smtp_is_transient(exc: Exception) -> bool:
+    """Return True for errors worth retrying once (network/4xx temporary)."""
+
+    if isinstance(exc, (TimeoutError, socket.timeout, ConnectionError, smtplib.SMTPServerDisconnected)):
+        return True
+    if isinstance(exc, smtplib.SMTPResponseException):
+        return 400 <= exc.smtp_code < 500
+    return False
+
+
+def _smtp_error_detail(exc: Exception, alerts: AlertSettings) -> str:
+    """Turn a raw SMTP exception into an actionable message for the UI/logs."""
+
+    raw = str(exc).strip()[:200]
+    name = type(exc).__name__
+    if isinstance(exc, smtplib.SMTPAuthenticationError):
+        if alerts.smtp_provider == "gmail" or "gmail" in alerts.smtp_host.lower():
+            hint = "Gmail requires a 16-character app password, not your account password."
+        elif alerts.smtp_provider == "outlook" or "office365" in alerts.smtp_host.lower():
+            hint = "Microsoft 365 retired SMTP basic auth; use OAuth2 or a different provider."
+        else:
+            hint = "Check the SMTP username and password (many providers require an app password)."
+        return f"Authentication failed: {raw}. {hint}"
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        return f"All recipients were rejected: {raw}"
+    if isinstance(exc, smtplib.SMTPConnectError):
+        return f"Could not connect to {alerts.smtp_host}:{alerts.smtp_port}: {raw}"
+    if isinstance(exc, (TimeoutError, socket.timeout, ConnectionError, smtplib.SMTPServerDisconnected)):
+        return f"Connection to the SMTP server failed or timed out: {raw}"
+    if isinstance(exc, smtplib.SMTPDataError):
+        return f"The mail server rejected the message: {raw}"
+    return f"{name}: {raw}"
 
 
 class AlertService:
@@ -262,41 +298,54 @@ class AlertService:
         email["Subject"] = "Lycandrone: motion detected"
         email["From"] = sender
         email["To"] = ", ".join(recipients)
+        email["Date"] = formatdate(localtime=True)
+        email["Message-ID"] = make_msgid(domain=(alerts.smtp_host or "localhost").split("@")[-1])
+        email["X-Mailer"] = "Lycandrone Server"
         email.set_content(message)
         html_body = f"<p>{html.escape(message).replace(chr(10), '<br>')}</p>"
         if snapshot is not None:
             html_body += '<p><img src="cid:motion-snapshot" alt="Motion snapshot" style="max-width:640px"></p>'
         email.add_alternative(html_body, subtype="html")
         if snapshot is not None:
-            data = snapshot.read_bytes()
-            parts = email.get_payload()
-            if isinstance(parts, list) and len(parts) > 1 and isinstance(parts[1], EmailMessage):
-                parts[1].add_related(
-                    data,
-                    maintype="image",
-                    subtype="jpeg",
-                    cid="<motion-snapshot>",
-                    filename=snapshot.name,
-                )
-        try:
-            context = ssl.create_default_context()
-            if alerts.smtp_security == "ssl":
-                server: smtplib.SMTP = smtplib.SMTP_SSL(
-                    alerts.smtp_host, alerts.smtp_port, timeout=25, context=context
-                )
-            else:
-                server = smtplib.SMTP(alerts.smtp_host, alerts.smtp_port, timeout=25)
-            with server:
-                server.ehlo()
-                if alerts.smtp_security == "starttls":
-                    server.starttls(context=context)
+            try:
+                data = snapshot.read_bytes()
+                parts = email.get_payload()
+                if isinstance(parts, list) and len(parts) > 1 and isinstance(parts[1], EmailMessage):
+                    parts[1].add_related(
+                        data,
+                        maintype="image",
+                        subtype="jpeg",
+                        cid="<motion-snapshot>",
+                        filename=snapshot.name,
+                    )
+            except OSError as exc:
+                LOG.warning("Could not read motion snapshot for email: %s", exc)
+
+        context = ssl.create_default_context()
+        for attempt in range(2):
+            try:
+                if alerts.smtp_security == "ssl":
+                    server: smtplib.SMTP = smtplib.SMTP_SSL(
+                        alerts.smtp_host, alerts.smtp_port, timeout=25, context=context
+                    )
+                else:
+                    server = smtplib.SMTP(alerts.smtp_host, alerts.smtp_port, timeout=25)
+                with server:
                     server.ehlo()
-                if alerts.smtp_user:
-                    server.login(alerts.smtp_user, alerts.smtp_password)
-                server.send_message(email)
-            return True, f"sent to {len(recipients)} recipient(s)"
-        except Exception as exc:
-            return False, f"{type(exc).__name__}: {exc}"
+                    if alerts.smtp_security == "starttls":
+                        server.starttls(context=context)
+                        server.ehlo()
+                    if alerts.smtp_user:
+                        server.login(alerts.smtp_user, alerts.smtp_password)
+                    server.send_message(email)
+                return True, f"sent to {len(recipients)} recipient(s)"
+            except Exception as exc:
+                if _smtp_is_transient(exc) and attempt == 0:
+                    LOG.info("Transient SMTP error, retrying once: %s", exc)
+                    time.sleep(2)
+                    continue
+                return False, _smtp_error_detail(exc, alerts)
+        return False, "Could not send email after retry"
 
     # -------------------------------------------------------------------- tests
     def send_test(self, channel: str) -> tuple[bool, str]:
