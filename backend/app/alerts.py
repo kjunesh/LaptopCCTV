@@ -294,6 +294,12 @@ class AlertService:
         sender = alerts.smtp_from or alerts.smtp_user
         if not (alerts.smtp_host and recipients and sender):
             return False, "SMTP host, sender or recipients are missing"
+        if alerts.smtp_user and not alerts.smtp_password:
+            return (
+                False,
+                "SMTP password is missing. Add an app password for Gmail/Yahoo, "
+                "or clear the SMTP username to send without authentication.",
+            )
         email = EmailMessage()
         email["Subject"] = "Lycandrone: motion detected"
         email["From"] = sender

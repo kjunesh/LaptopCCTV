@@ -7,7 +7,7 @@ import smtplib
 import pytest
 from pydantic import ValidationError
 
-from app.alerts import _smtp_error_detail, _smtp_is_transient
+from app.alerts import AlertService, _smtp_error_detail, _smtp_is_transient
 from app.database import Database
 from app.settings_store import (
     MASK,
@@ -154,6 +154,19 @@ def test_alert_requirements() -> None:
         smtp_to="a@example.com, b@example.com",
     )
     assert valid.smtp_to == "a@example.com, b@example.com"
+
+
+def test_email_requires_password_when_user_set() -> None:
+    alerts = AlertSettings(
+        email_enabled=True,
+        smtp_host="smtp.gmail.com",
+        smtp_user="camera@gmail.com",
+        smtp_from="camera@gmail.com",
+        smtp_to="you@gmail.com",
+    )
+    ok, detail = AlertService._send_email(None, alerts, "test", None)  # type: ignore[arg-type]
+    assert ok is False
+    assert "password is missing" in detail.lower()
 
 
 def test_smtp_error_hints() -> None:
