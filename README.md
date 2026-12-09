@@ -15,11 +15,11 @@ and a Windows service that starts at boot without a signed-in user.
 
 - **Live view** – timestamped JPEG frames over WebSocket with a jitter buffer,
   optional 16 kHz PCM audio, profile switching (`hi` / `lo`) and an MJPEG
-  fallback for external players. An optional second camera can be shown beside
-  the primary feed; both feeds share one WebSocket connection.
-- **Dual cameras** – use the built-in webcam and a USB camera at the same time.
-  Recording, motion detection, alerts and audio stay on the primary camera;
-  the secondary camera is live-view only.
+  fallback for external players. Up to four cameras share one WebSocket
+  connection and are laid out automatically in the live grid.
+- **Multi-camera** – use built-in, USB and network cameras together. Each
+  enabled camera records, raises motion events and appears in Live view;
+  live audio and talkback stay with the primary camera.
 - **Camera discovery** – a **Detect cameras** button lists built-in and USB
   devices with their DirectShow source numbers. If a configured index is
   missing (for example after moving a USB camera to another port), the server
@@ -92,9 +92,10 @@ python backend\run.py --print-url
 
 The default camera source is `0` (the first DirectShow/MSMF camera). Change it
 in **Settings → Camera**, or set `camera.source` to an RTSP/HTTP URL or
-`simulator` with `backend\manage.py`. To add a second live feed, enable
-**Settings → Camera → Secondary camera** and give it a different source index,
-such as the integrated webcam while a USB camera remains primary.
+`simulator` with `backend\manage.py`. To add more feeds, enable the secondary,
+Camera 3 or Camera 4 section in **Settings → Camera** and give each one a
+different source index, such as the integrated webcam while a USB camera stays
+primary. Up to four cameras are supported.
 
 ## Install as a Windows service
 
@@ -286,10 +287,10 @@ Interactive OpenAPI docs are disabled by default. Start with
 - **HTTPS certificates:** the app serves a certificate you provide. It does not
   automatically obtain Let's Encrypt certificates. Use a reverse proxy or
   `win-acme` if you need automatic renewal.
-- **Two-camera recording:** only the primary camera is recorded, motion
-  detected, alerted and paired with audio. The secondary camera is for live
-  viewing and snapshots. Both cameras must use different sources and share the
-  laptop's USB/CPU budget.
+- **Multi-camera recording:** up to four cameras are supported. Every enabled
+  camera records, detects motion and raises alerts with its own pipeline;
+  live audio and talkback stay with the primary camera. All cameras must use
+  different sources and share the laptop's USB/CPU budget.
 - **ONVIF:** not implemented; RTSP/HTTP sources are supported as camera input.
 
 ## Documentation

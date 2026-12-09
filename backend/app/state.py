@@ -17,7 +17,7 @@ from .config import AppPaths, StartupConfig
 from .database import Database
 from .ddns import DdnsService
 from .multicam import MultiCameraManager, SetupWizard
-from .recording import Recorder
+from .recording import RecorderPool
 from .retention import RetentionService
 from .scheduler import ActionRuleEngine, ScheduleManager
 from .security import SecurityService
@@ -35,7 +35,7 @@ class AppServices:
     settings: SettingsStore
     security: SecurityService
     audio: AudioManager
-    recorder: Recorder
+    recorder: RecorderPool
     multi_cam: MultiCameraManager
     retention: RetentionService
     hub: LiveHub

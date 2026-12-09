@@ -110,6 +110,7 @@ class CameraSource(abc.ABC):
         self._settings = settings
         self._motion_settings = motion_settings
         self._camera_index = camera_index
+        self._excluded_sources: set[int] = set()
         self._lock = threading.RLock()
         self._frame_condition = threading.Condition(self._lock)
         self._motion = MotionDetector(motion_settings)
@@ -240,6 +241,24 @@ class CameraSource(abc.ABC):
         with self._lock:
             self._motion_settings = motion
             self._motion.reconfigure(motion)
+
+    def set_camera_index(self, index: int) -> None:
+        """Update the wire-protocol index after the camera list changes."""
+
+        with self._lock:
+            self._camera_index = int(index)
+
+    def update_info(self, info: CameraInfo) -> None:
+        """Replace the immutable camera descriptor after a settings change."""
+
+        with self._lock:
+            self.info = info
+
+    def set_excluded_sources(self, sources: set[int]) -> None:
+        """Device indexes already used by other cameras, skipped on fallback."""
+
+        with self._lock:
+            self._excluded_sources = set(sources)
 
     def restart(self) -> None:
         self._restart.set()
@@ -784,7 +803,7 @@ class LocalCameraSource(CameraSource):
             candidates = [
                 index
                 for index in available_camera_indices(self._settings.backend)
-                if index != source
+                if index != source and index not in self._excluded_sources
             ]
             for index in candidates:
                 try:

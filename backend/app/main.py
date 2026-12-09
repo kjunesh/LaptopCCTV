@@ -32,7 +32,7 @@ from .config import (
 from .database import Database
 from .ddns import DdnsService
 from .multicam import MultiCameraManager, SetupWizard
-from .recording import Recorder
+from .recording import RecorderPool
 from .retention import RetentionService
 from .routers import auth, events, logs, pages, recordings, settings as settings_api, system, users, v3
 from .scheduler import ActionRuleEngine, ScheduleManager
@@ -134,7 +134,7 @@ def create_app(
 
         # Initialize MultiCameraManager (v3 multi-camera support)
         multi_cam = MultiCameraManager(settings, paths, alerts, hub=None)
-        recorder = Recorder(
+        recorder = RecorderPool(
             db,
             paths,
             settings.get(),

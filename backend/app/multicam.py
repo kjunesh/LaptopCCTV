@@ -212,6 +212,7 @@ class MultiCameraManager:
                     id=grp_id, name=grp_data.name, description=grp_data.description,
                     camera_ids=grp_data.camera_ids
                 )
+        self._reindex_cameras()
 
     def _create_source(
         self,
@@ -249,10 +250,16 @@ class MultiCameraManager:
         return source
 
     def _recorder_for(self, cam_id: str) -> Optional[Any]:
-        """Only the primary camera feeds the single recording pipeline."""
+        """Attach the right recording pipeline to a camera.
+
+        A ``RecorderPool`` gives each camera its own recorder; a plain
+        ``Recorder`` (used by older callers/tests) stays attached to primary.
+        """
 
         if self._recorder is None:
             return None
+        if hasattr(self._recorder, "for_camera"):
+            return self._recorder.for_camera(cam_id)
         if cam_id == "primary":
             return self._recorder
         if "primary" in self._camera_infos:
@@ -271,6 +278,27 @@ class MultiCameraManager:
         self._on_video = hub.publish_video if hub else None
         for cam_id, cam in self._cameras.items():
             cam.attach(self._recorder_for(cam_id), self._on_video)
+
+    def _reindex_cameras(self) -> None:
+        """Keep wire-protocol camera indexes contiguous after add/remove."""
+
+        for index, cam in enumerate(self._cameras.values()):
+            cam.set_camera_index(index)
+        self._update_excluded_sources()
+
+    def _update_excluded_sources(self) -> None:
+        """Stop auto-fallback from silently opening another camera's device."""
+
+        for cam_id, cam in self._cameras.items():
+            excluded: set[int] = set()
+            for other_id, info in self._camera_infos.items():
+                if other_id == cam_id or not info.enabled:
+                    continue
+                try:
+                    excluded.add(int(info.source))
+                except (TypeError, ValueError):
+                    continue
+            cam.set_excluded_sources(excluded)
 
     def reconfigure_all(self, cameras: dict[str, Any]) -> None:
         """Reconcile running cameras with the latest settings map."""
@@ -299,8 +327,9 @@ class MultiCameraManager:
                     cam.reconfigure(cam_data, runtime.motion)
                 elif motion_changed:
                     cam.reconfigure_motion(runtime.motion)
-                # Update the immutable CameraInfo snapshot used by status/API.
-                self._camera_infos[cam_id] = CameraInfo(
+                # Update the immutable CameraInfo snapshot used by status/API
+                # and by the capture source itself (type/source/backend/name).
+                updated_info = CameraInfo(
                     id=cam_id,
                     name=cam_data.name,
                     type=CameraType(cam_data.type),
@@ -312,11 +341,14 @@ class MultiCameraManager:
                     fps=cam_data.fps,
                     metadata=cam_data.metadata,
                 )
+                cam.update_info(updated_info)
+                self._camera_infos[cam_id] = updated_info
                 if self._started:
                     if cam_data.enabled and not cam.running:
                         cam.start()
                     elif not cam_data.enabled and cam.running:
                         cam.stop()
+            self._reindex_cameras()
 
     def start_all(self) -> None:
         with self._lock:
@@ -400,13 +432,14 @@ class MultiCameraManager:
         motion = self._settings_store.get().motion
 
         source_obj = create_camera_source(info, settings, motion)
-        source_obj.attach(self._recorder, self._on_video)
+        source_obj.attach(self._recorder_for(cam_id), self._on_video)
 
         with self._lock:
             self._cameras[cam_id] = source_obj
             self._camera_infos[cam_id] = info
 
         self._persist_camera(cam_id, info, settings)
+        self._reindex_cameras()
         if self._started and info.enabled:
             source_obj.start()
 
@@ -420,6 +453,7 @@ class MultiCameraManager:
         if cam:
             cam.stop()
             self._delete_camera(cam_id)
+            self._reindex_cameras()
             LOG.info("Removed camera %s", cam_id)
             return True
         return False

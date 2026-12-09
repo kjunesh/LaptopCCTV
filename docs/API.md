@@ -393,7 +393,7 @@ GET /api/stream/snapshot.jpg?quality=90&width=0&camera=primary|secondary
 
 Returns the latest frame from the requested camera as JPEG. `quality` is
 clamped to 40-95; `width` is optional and must be at least 160. Returns `503`
-before the first frame arrives or when the secondary camera is disabled.
+before the first frame arrives or when the requested camera is disabled.
 
 ### Stream status
 

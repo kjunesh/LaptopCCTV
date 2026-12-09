@@ -498,6 +498,8 @@ def test_system_logs_and_audit(admin) -> None:
     assert [camera["camera_id"] for camera in status_payload["cameras"]] == [
         "primary",
         "secondary",
+        "camera3",
+        "camera4",
     ]
     assert "camera_metrics" in status_payload
     assert "ai" in status_payload
@@ -584,7 +586,7 @@ def test_stream_status_and_snapshot_camera_selection(admin) -> None:
     stream_status = client.get("/api/stream/status")
     assert stream_status.status_code == 200
     payload = stream_status.json()
-    assert [camera["camera_id"] for camera in payload["cameras"]] == ["primary", "secondary"]
+    assert [camera["camera_id"] for camera in payload["cameras"]] == ["primary", "secondary", "camera3", "camera4"]
     assert payload["secondary_camera"]["enabled"] is False
     assert payload["secondary_camera"]["online"] is False
 
@@ -615,7 +617,7 @@ def test_websocket_hello_and_protocol(admin) -> None:
         assert hello["profile"] == "lo"
         assert hello["viewer_id"]
         assert hello["camera"]["name"]
-        assert [camera["camera_id"] for camera in hello["cameras"]] == ["primary", "secondary"]
+        assert [camera["camera_id"] for camera in hello["cameras"]] == ["primary", "secondary", "camera3", "camera4"]
         assert hello["cameras"][0]["enabled"] is True
         assert hello["cameras"][1]["enabled"] is False
         assert hello["protocol"] == {

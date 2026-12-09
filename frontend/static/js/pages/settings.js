@@ -4,6 +4,8 @@ function byId(id) {
   return document.getElementById(id);
 }
 
+const EXTRA_CAMERA_IDS = ["camera3", "camera4"];
+
 function pathId(path) {
   return `set_${path.replace(/[^a-zA-Z0-9]/g, "_")}`;
 }
@@ -72,6 +74,48 @@ function rangeField(path, label, min, max, step, help = "", col = "col-sm-6 col-
     </div>
     ${help ? `<div class="form-text">${help}</div>` : ""}
   </div>`;
+}
+
+function extraCameraSection(camId, label) {
+  const p = `cameras.${camId}`;
+  return `<hr class="hr-soft my-3">
+    <div class="section-head">
+      <div><h3>${label}</h3><p>Optional camera. Like the primary, it records, raises motion events and appears in Live view.</p></div>
+      <button class="btn btn-ghost btn-sm" type="button" data-restart-camera="${camId}"><i class="bi bi-arrow-repeat me-2"></i>Restart ${label.toLowerCase()}</button>
+    </div>
+    <div class="row g-3">
+      ${checkField(`${p}.enabled`, `Enable ${label.toLowerCase()}`, "Starts this camera for live view, recording and motion detection.", "col-sm-6 col-xl-3")}
+      ${textField(`${p}.name`, "Camera name", "Shown in Live view, recordings and alerts.", label)}
+      ${textField(`${p}.source`, "Video source", "A different device index from the other cameras, an RTSP/HTTP URL, or simulator.", "2")}
+      ${selectField(`${p}.backend`, "Capture backend", [
+        { value: "auto", label: "Auto (recommended)" },
+        { value: "dshow", label: "DirectShow" },
+        { value: "msmf", label: "Media Foundation" },
+      ], "DirectShow is often the most compatible with USB webcams.")}
+      ${numField(`${p}.width`, "Width", 320, 3840, 2, "Pixels; rounded down to an even number.")}
+      ${numField(`${p}.height`, "Height", 240, 2160, 2, "Pixels; rounded down to an even number.")}
+      ${numField(`${p}.fps`, "Camera FPS", 1, 60, 1, "Keep every camera within the laptop's USB and CPU budget.")}
+      ${textField(`${p}.fourcc`, "Pixel format (fourcc)", "MJPG is recommended for high resolutions.", "MJPG")}
+      ${numField(`${p}.stream_fps`, "Live stream FPS", 1, 30, 1)}
+      ${numField(`${p}.jpeg_quality`, "Live JPEG quality", 40, 95, 1)}
+      ${numField(`${p}.low_stream_width`, "Low-bandwidth width", 320, 1280, 2)}
+      ${numField(`${p}.low_stream_fps`, "Low-bandwidth FPS", 1, 15, 1)}
+      ${numField(`${p}.low_stream_quality`, "Low-bandwidth quality", 30, 90, 1)}
+      ${numField(`${p}.snapshot_quality`, "Snapshot quality", 50, 95, 1)}
+      ${numField(`${p}.brightness`, "Brightness", 50, 200, 1, "100 is normal.")}
+      <div class="col-12"><hr class="hr-soft my-2"></div>
+      <div class="col-12"><h4 class="h6 mb-1"><i class="bi bi-moon-stars me-2"></i>Low-light boost</h4></div>
+      ${checkField(`${p}.night_vision_enabled`, "Enable low-light boost", "Fades in automatically when this scene is dim.", "col-sm-6 col-xl-4")}
+      ${selectField(`${p}.night_vision_mode`, "Night look", [
+        { value: "auto", label: "Auto colour" },
+        { value: "mono", label: "Black & white" },
+        { value: "green", label: "Green night vision" },
+      ], "", "col-sm-6 col-xl-4")}
+      ${rangeField(`${p}.night_vision_strength`, "Enhancement strength", 0, 100, 5, "", "col-sm-6 col-xl-4")}
+      ${numField(`${p}.night_vision_threshold`, "Activate below brightness", 0, 120, 1, "Average scene brightness from 0 to 255.", "int", "col-sm-6 col-xl-4")}
+    </div>
+    <div class="readonly-grid" id="cameraStatusGrid_${camId}"></div>
+    <div id="cameraStatusError_${camId}"></div>`;
 }
 
 function secretField(path, label, help = "") {
@@ -234,7 +278,9 @@ export async function init(ctx) {
               ${rangeField("secondary_camera.night_vision_strength", "Enhancement strength", 0, 100, 5, "Higher values lift shadows more, with more visible grain.", "col-sm-6 col-xl-4")}
               ${numField("secondary_camera.night_vision_threshold", "Activate below brightness", 0, 120, 1, "Average scene brightness from 0 to 255. 50 suits a dim room.", "int", "col-sm-6 col-xl-4")}
             </div>
-            <div class="hint-box mt-3"><i class="bi bi-info-circle"></i><span>The primary and secondary cameras must use different sources. A USB webcam that is open in the Windows Camera app cannot be used by the service.</span></div>
+            <div class="hint-box mt-3"><i class="bi bi-info-circle"></i><span>All enabled cameras must use different sources, up to four cameras in total. A USB webcam that is open in the Windows Camera app cannot be used by the service.</span></div>
+
+            ${EXTRA_CAMERA_IDS.map((id, index) => extraCameraSection(id, `Camera ${index + 3}`)).join("")}
 
             <hr class="hr-soft my-3">
             <div class="section-head">
@@ -638,18 +684,23 @@ export async function init(ctx) {
         : "No cameras reported. Connect a USB camera and try again.";
       return;
     }
-    const configuredPrimary = String(payload.configured?.primary ?? "");
-    const configuredSecondary = String(payload.configured?.secondary ?? "");
-    const activePrimary = String(payload.active?.primary ?? "");
-    const activeSecondary = String(payload.active?.secondary ?? "");
+    const configured = payload.configured?.cameras || {};
+    const active = payload.active?.cameras || {};
+    const targets = [
+      { id: "primary", label: "primary" },
+      { id: "secondary", label: "secondary" },
+      ...EXTRA_CAMERA_IDS.map((id, index) => ({ id, label: `camera ${index + 3}` })),
+    ];
     status.textContent = `${devices.length} camera${devices.length === 1 ? "" : "s"} detected with ${payload.backend || "DirectShow"}.`;
     list.innerHTML = devices.map((device) => {
       const source = String(device.source ?? device.index);
       const tags = [];
-      if (source === configuredPrimary) tags.push('<span class="badge-soft info">Primary source</span>');
-      if (source === configuredSecondary) tags.push('<span class="badge-soft info">Secondary source</span>');
-      if (source === activePrimary) tags.push('<span class="badge-soft ok">Live primary</span>');
-      if (source === activeSecondary) tags.push('<span class="badge-soft ok">Live secondary</span>');
+      for (const target of targets) {
+        const configuredSource = String(configured[target.id] ?? "");
+        const activeSource = String(active[target.id] ?? "");
+        if (configuredSource && source === configuredSource) tags.push(`<span class="badge-soft info">${ctx.esc(target.label)} source</span>`);
+        if (activeSource && source === activeSource) tags.push(`<span class="badge-soft ok">Live ${ctx.esc(target.label)}</span>`);
+      }
       const kind = device.kind === "built-in"
         ? '<span class="badge-soft muted">Built-in</span>'
         : device.kind === "virtual"
@@ -663,8 +714,7 @@ export async function init(ctx) {
         </div>
         <div class="device-tags">${kind}${tags.join("")}</div>
         <div class="device-actions">
-          <button class="btn btn-ghost btn-sm" type="button" data-use-camera="primary" data-index="${ctx.esc(source)}">Use as primary</button>
-          <button class="btn btn-ghost btn-sm" type="button" data-use-camera="secondary" data-index="${ctx.esc(source)}">Use as secondary</button>
+          ${targets.map((target) => `<button class="btn btn-ghost btn-sm" type="button" data-use-camera="${target.id}" data-index="${ctx.esc(source)}">Use as ${ctx.esc(target.label)}</button>`).join("")}
         </div>
       </div>`;
     }).join("");
@@ -690,28 +740,30 @@ export async function init(ctx) {
   }
 
   function applyDetectedDevice(index, target) {
-    const primaryInput = form.querySelector('[data-setting="camera.source"]');
-    const secondaryInput = form.querySelector('[data-setting="secondary_camera.source"]');
-    const secondaryEnabled = form.querySelector('[data-setting="secondary_camera.enabled"]');
-    if (!primaryInput || !secondaryInput) return;
-    if (target === "secondary") {
-      if (String(primaryInput.value).trim() === String(index)) {
-        ctx.toast("Choose a camera that is different from the primary camera.", "warning");
+    const allTargets = [
+      { id: "primary", label: "primary", path: "camera" },
+      { id: "secondary", label: "secondary", path: "secondary_camera" },
+      ...EXTRA_CAMERA_IDS.map((id, i) => ({ id, label: `camera ${i + 3}`, path: `cameras.${id}` })),
+    ];
+    const chosen = allTargets.find((item) => item.id === target) || allTargets[0];
+    const sourceInput = form.querySelector(`[data-setting="${chosen.path}.source"]`);
+    const enabledInput = form.querySelector(`[data-setting="${chosen.path}.enabled"]`);
+    if (!sourceInput) return;
+    for (const item of allTargets) {
+      if (item.id === chosen.id) continue;
+      const otherEnabled = form.querySelector(`[data-setting="${item.path}.enabled"]`);
+      const otherSource = form.querySelector(`[data-setting="${item.path}.source"]`);
+      if (otherEnabled?.checked && otherSource && String(otherSource.value).trim() === String(index)) {
+        ctx.toast(`That source is already enabled for the ${item.label} camera.`, "warning");
         return;
       }
-      secondaryInput.value = String(index);
-      if (secondaryEnabled) secondaryEnabled.checked = true;
-    } else {
-      if (secondaryEnabled?.checked && String(secondaryInput.value).trim() === String(index)) {
-        ctx.toast("That camera is already selected as the secondary camera.", "warning");
-        return;
-      }
-      primaryInput.value = String(index);
     }
+    sourceInput.value = String(index);
+    if (enabledInput) enabledInput.checked = true;
     markDirty(true);
     showSection("camera");
     ctx.toast(
-      `Source ${index} selected for the ${target} camera. Save changes to apply.`,
+      `Source ${index} selected for the ${chosen.label} camera. Save changes to apply.`,
       "info"
     );
   }
@@ -871,6 +923,17 @@ export async function init(ctx) {
         "secondaryCameraStatusGrid",
         "secondaryCameraStatusError"
       );
+      for (const camId of EXTRA_CAMERA_IDS) {
+        const status = cameras.find((camera) => camera.camera_id === camId) || {};
+        renderCameraStatus(
+          { ...status, ffmpeg: data.status?.ffmpeg },
+          `cameraStatusGrid_${camId}`,
+          `cameraStatusError_${camId}`
+        );
+        const presetId = `cameraPreset_${camId}`;
+        populatePresets(presetId, data.options?.resolutions);
+        syncPreset(presetId, data.settings?.cameras?.[camId] || {});
+      }
       renderAudioStatus(data.status?.audio || {});
       renderMotionStatus(primaryStatus.motion || {});
       renderServerConfig(data.startup || {});
@@ -969,7 +1032,9 @@ export async function init(ctx) {
   });
 
   async function restartPipeline(button, target) {
-    const label = target === "secondary" ? "secondary camera" : "primary camera";
+    const label = target === "primary" ? "primary camera"
+      : target === "secondary" ? "secondary camera"
+      : `${target} camera`;
     const confirmed = await ctx.confirmDialog({
       title: `Restart the ${label}?`,
       message: "The capture device is reopened. Live view and recording pause briefly.",
@@ -992,6 +1057,14 @@ export async function init(ctx) {
             "secondaryCameraStatusGrid",
             "secondaryCameraStatusError"
           );
+          for (const camId of EXTRA_CAMERA_IDS) {
+            const status = cameras.find((camera) => camera.camera_id === camId) || {};
+            renderCameraStatus(
+              { ...status, ffmpeg: ffmpegPath },
+              `cameraStatusGrid_${camId}`,
+              `cameraStatusError_${camId}`
+            );
+          }
         } catch (error) {
           /* ignore */
         }
@@ -1009,6 +1082,11 @@ export async function init(ctx) {
   byId("settingsRestartSecondaryCamera").addEventListener("click", (event) =>
     restartPipeline(event.currentTarget, "secondary")
   );
+  document.querySelectorAll("[data-restart-camera]").forEach((button) => {
+    button.addEventListener("click", (event) =>
+      restartPipeline(event.currentTarget, button.dataset.restartCamera)
+    );
+  });
 
   document.querySelectorAll("[data-test-alert]").forEach((button) => {
     button.addEventListener("click", async () => {

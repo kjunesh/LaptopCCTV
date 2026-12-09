@@ -29,6 +29,7 @@ from .utils import parse_camera_source, utcnow, validate_camera_name
 LOG = logging.getLogger("laptopcctv.settings")
 
 MASK = "********"
+MAX_CAMERAS = 4
 SECRET_PATHS = (
     "alerts.telegram_token",
     "alerts.smtp_password",
@@ -432,6 +433,16 @@ _NIGHT_PROFILE_DEFAULTS = {
 }
 
 
+def _migrate_extra_cameras(cameras: Any) -> None:
+    """Seed disabled slots for camera 3 and 4 on older installations."""
+
+    if not isinstance(cameras, dict):
+        return
+    defaults = default_settings().cameras
+    for cam_id in ("camera3", "camera4"):
+        cameras.setdefault(cam_id, defaults[cam_id].model_dump())
+
+
 def _migrate_night_profile(profiles: Any) -> None:
     """Give the built-in Night Vision profile its low-light defaults once.
 
@@ -519,6 +530,8 @@ class RuntimeSettings(BaseModel):
 
     @model_validator(mode="after")
     def _validate_camera_sources(self) -> "RuntimeSettings":
+        if len(self.cameras) > MAX_CAMERAS:
+            raise ValueError(f"At most {MAX_CAMERAS} cameras are supported")
         sources = set()
         for cam in self.cameras.values():
             if cam.enabled:
@@ -572,6 +585,16 @@ def default_settings() -> RuntimeSettings:
                 low_stream_width=640,
                 low_stream_fps=4,
                 low_stream_quality=50,
+            ),
+            "camera3": CameraV3Settings(
+                id="camera3", name="Camera 3", source="2", enabled=False,
+                fps=10, stream_fps=8, jpeg_quality=65,
+                low_stream_width=640, low_stream_fps=4, low_stream_quality=50,
+            ),
+            "camera4": CameraV3Settings(
+                id="camera4", name="Camera 4", source="3", enabled=False,
+                fps=10, stream_fps=8, jpeg_quality=65,
+                low_stream_width=640, low_stream_fps=4, low_stream_quality=50,
             ),
         }
     )
@@ -657,6 +680,7 @@ class SettingsStore:
             if isinstance(value, dict):
                 merged[map_key] = copy.deepcopy(value)
         _migrate_night_profile(merged.get("profiles"))
+        _migrate_extra_cameras(merged.get("cameras"))
         try:
             return RuntimeSettings.model_validate(merged)
         except ValidationError as exc:

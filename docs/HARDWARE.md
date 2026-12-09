@@ -109,11 +109,10 @@ a trusted LAN; the URL is stored in the database and displayed in the settings
 API. Prefer a camera account limited to streaming. ONVIF discovery/PTZ is not
 implemented.
 
-### Using two cameras
+### Using multiple cameras
 
-The built-in webcam and a USB camera can run together. Keep the better camera
-as the primary (recorded) source and use the other for the live-only secondary
-feed:
+Up to four cameras can run together. Each enabled camera records, detects motion
+and appears in Live view; live audio and talkback stay with the primary camera:
 
 ```json
 {
@@ -132,17 +131,22 @@ feed:
 }
 ```
 
+Camera 3 and Camera 4 use `cameras.camera3` and `cameras.camera4` in the same
+settings map and can be enabled in **Settings → Camera**.
+
 - Use device indexes reported by DirectShow/OpenCV; they are not always the
   same as the Windows Camera app order. Try `0`, `1`, `2`, ... until each
   camera opens. A virtual camera (for example OBS or TranScreen) may occupy an
   index too.
-- The two sources must differ. The settings API rejects enabling the secondary
-  camera with the primary camera's source.
+- All enabled cameras must use different sources. The settings API rejects
+  enabling two cameras with the same source.
 - Every open camera consumes USB bandwidth and CPU. Two 720p MJPG feeds at
-  10-15 fps are usually fine on USB 3; two 1080p feeds may not be.
-- Recording, motion detection, alerts and audio are attached to the primary
-  camera. The secondary feed appears only in Live view and its snapshot
-  endpoint.
+  10-15 fps are usually fine on USB 3; four 1080p feeds may not be.
+- Each camera has its own recorder and motion events. Live audio and talkback
+  remain with the primary camera.
+- If a configured source is missing, auto-fallback will not silently take over
+  a device already used by another enabled camera; such a camera stays offline
+  with an error until you select a different source.
 - The Windows Camera app, Teams or a browser tab can hold a camera open and
   prevent the service from using it. Close them before starting the service.
 

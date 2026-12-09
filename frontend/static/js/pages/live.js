@@ -1,16 +1,49 @@
-/* Live view: two camera feeds over one WebSocket, with audio and quick actions. */
+/* Live view: up to four camera feeds over one WebSocket, with audio and quick actions. */
 
 const SYNC_DELAY = 0.14;
 const MAX_FRAME_QUEUE = 8;
 const CAMERA_FEEDS = [
   { id: "primary", index: 0, label: "Primary" },
   { id: "secondary", index: 1, label: "Secondary" },
+  { id: "camera3", index: 2, label: "Camera 3" },
+  { id: "camera4", index: 3, label: "Camera 4" },
 ];
+const MAX_CAMERAS = 4;
 
 let activeFeeds = {};
 
 function byId(id) {
   return document.getElementById(id);
+}
+
+function sideEl(meta, role) {
+  return document.querySelector(`[data-side-camera="${meta.id}"][data-side-role="${role}"]`);
+}
+
+function feedForIndex(index) {
+  return CAMERA_FEEDS.find((feed) => feed.index === Number(index)) || null;
+}
+
+function statusRows() {
+  return CAMERA_FEEDS.map((meta) => `
+    <div class="status-row" data-side-camera="${meta.id}" data-side-role="statusRow">
+      <div class="icon" data-side-role="icon"><i class="bi bi-camera-video${meta.id === "primary" ? "" : "-fill"}"></i></div>
+      <div class="text"><div class="label">${meta.label} camera</div><div class="value" data-side-role="name">—</div></div>
+      <span class="badge-soft muted" data-side-role="state">Unknown</span>
+    </div>
+    <div class="status-row" data-side-camera="${meta.id}" data-side-role="resolutionRow">
+      <div class="icon"><i class="bi bi-aspect-ratio"></i></div>
+      <div class="text"><div class="label">${meta.label} resolution</div><div class="value" data-side-role="resolution">—</div></div>
+      <span class="badge-soft muted" data-side-role="fps">— fps</span>
+    </div>`).join("");
+}
+
+function lastFrameRows() {
+  return CAMERA_FEEDS.map((meta) => `
+    <div class="status-row">
+      <div class="icon"><i class="bi bi-clock-history"></i></div>
+      <div class="text"><div class="label">${meta.label} last frame</div><div class="value" id="lastFrame_${meta.id}">—</div></div>
+    </div>`).join("");
 }
 
 function closeFrame(frame) {
@@ -67,14 +100,14 @@ function cameraCard(meta, isPrimary) {
       <div class="video-top">
         <span class="badge-soft muted" id="liveBadge_${meta.id}"><span class="status-dot status-dot-muted"></span>Connecting</span>
         <span class="badge-soft muted" id="cameraBadge_${meta.id}">${meta.label} camera</span>
-        <span class="badge-soft muted" id="recBadge_${meta.id}">${isPrimary ? "Idle" : "Live view only"}</span>
+        <span class="badge-soft muted" id="recBadge_${meta.id}">${isPrimary ? "Idle" : "Live view"}</span>
         <div class="video-top-spacer"></div>
         <span class="badge-soft muted" id="clock_${meta.id}">--:--:--</span>
       </div>
       <div class="video-idle" id="videoIdle_${meta.id}">
         <div class="idle-icon"><i class="bi bi-camera-video${isPrimary ? "" : "-fill"}"></i></div>
-        <h3>${isPrimary ? "Connecting to the primary camera" : "Secondary camera is off"}</h3>
-        <p id="videoIdleText_${meta.id}">${isPrimary ? "The live stream will appear here as soon as the camera produces frames." : "Enable the secondary camera in Settings to see this feed."}</p>
+        <h3>${isPrimary ? "Connecting to the primary camera" : `${meta.label} camera is off`}</h3>
+        <p id="videoIdleText_${meta.id}">${isPrimary ? "The live stream will appear here as soon as the camera produces frames." : `Enable the ${meta.label.toLowerCase()} camera in Settings to see this feed.`}</p>
       </div>
       <div class="video-controls">
         ${isPrimary ? `<button class="video-btn" type="button" id="audioBtn" aria-pressed="false" title="Enable live audio">
@@ -151,12 +184,8 @@ class CameraFeed {
 
   applyEnabled() {
     this.card?.classList.toggle("is-hidden", !this.enabled);
-    const sideRow = byId(this.id === "primary" ? "primaryCameraRow" : "secondaryCameraRow");
-    const resolutionRow = byId(
-      this.id === "primary" ? "primaryCameraResolutionRow" : "secondaryCameraResolutionRow"
-    );
-    sideRow?.classList.toggle("is-hidden", !this.enabled);
-    resolutionRow?.classList.toggle("is-hidden", !this.enabled);
+    sideEl(this, "statusRow")?.classList.toggle("is-hidden", !this.enabled);
+    sideEl(this, "resolutionRow")?.classList.toggle("is-hidden", !this.enabled);
     syncGridLayout();
   }
   setZoom(level) {
@@ -188,7 +217,7 @@ class CameraFeed {
       this.nameBadge.textContent = this.simulated ? `${this.name} · simulator` : this.name;
       this.nameBadge.title = `${this.label} camera`;
     }
-    const sideName = byId(this.id === "primary" ? "cameraName" : "secondaryCameraName");
+    const sideName = sideEl(this, "name");
     if (sideName) sideName.textContent = this.name;
   }
 
@@ -210,8 +239,8 @@ class CameraFeed {
   }
 
   updateSideBadge(enabled, online, error) {
-    const badge = byId(this.id === "primary" ? "cameraStateBadge" : "secondaryCameraStateBadge");
-    const icon = byId(this.id === "primary" ? "cameraIcon" : "secondaryCameraIcon");
+    const badge = sideEl(this, "state");
+    const icon = sideEl(this, "icon");
     if (!enabled) {
       setBadge(badge, "muted", "Disabled");
       setStatusIcon(icon, "");
@@ -250,14 +279,12 @@ class CameraFeed {
     if (resolution === this.currentResolution) return;
     this.currentResolution = resolution;
     if (this.resolutionLabel) this.resolutionLabel.textContent = resolution;
-    const sideResolution = byId(
-      this.id === "primary" ? "cameraResolution" : "secondaryCameraResolution"
-    );
+    const sideResolution = sideEl(this, "resolution");
     if (sideResolution) sideResolution.textContent = resolution;
   }
 
   updateFps(value) {
-    const sideFps = byId(this.id === "primary" ? "cameraFps" : "secondaryCameraFps");
+    const sideFps = sideEl(this, "fps");
     if (sideFps) sideFps.textContent = `${value ?? 0} fps`;
   }
 
@@ -363,7 +390,7 @@ export async function init(ctx) {
     <section class="page-head">
       <div>
         <h2>Live view</h2>
-        <p>Real-time video from both cameras. Audio and recording use <strong id="pageCameraName">the primary camera</strong>.</p>
+        <p>Real-time video from your enabled cameras. Audio and recording use <strong id="pageCameraName">the primary camera</strong>.</p>
       </div>
       <div class="head-actions">
         <button class="btn btn-ghost" type="button" id="pageSnapshotBtn"><i class="bi bi-camera me-2"></i>Primary snapshot</button>
@@ -375,8 +402,7 @@ export async function init(ctx) {
     <div class="live-layout">
       <div class="live-main">
         <div class="camera-grid" id="cameraGrid">
-          ${cameraCard(CAMERA_FEEDS[0], true)}
-          ${cameraCard(CAMERA_FEEDS[1], false)}
+          ${CAMERA_FEEDS.map((meta) => cameraCard(meta, meta.id === "primary")).join("")}
         </div>
 
         <div class="panel mt-3">
@@ -397,25 +423,7 @@ export async function init(ctx) {
         <div class="panel side-panel">
           <div class="side-panel-title"><span>Camera status</span><span class="badge-soft muted" id="cameraStateBadge">Unknown</span></div>
           <div class="status-list">
-            <div class="status-row" id="primaryCameraRow">
-              <div class="icon" id="cameraIcon"><i class="bi bi-camera-video"></i></div>
-              <div class="text"><div class="label">Primary camera</div><div class="value" id="cameraName">—</div></div>
-            </div>
-            <div class="status-row" id="primaryCameraResolutionRow">
-              <div class="icon"><i class="bi bi-aspect-ratio"></i></div>
-              <div class="text"><div class="label">Primary resolution</div><div class="value" id="cameraResolution">—</div></div>
-              <span class="badge-soft muted" id="cameraFps">— fps</span>
-            </div>
-            <div class="status-row" id="secondaryCameraRow">
-              <div class="icon" id="secondaryCameraIcon"><i class="bi bi-camera-video-fill"></i></div>
-              <div class="text"><div class="label">Secondary camera</div><div class="value" id="secondaryCameraName">—</div></div>
-              <span class="badge-soft muted" id="secondaryCameraStateBadge">Unknown</span>
-            </div>
-            <div class="status-row" id="secondaryCameraResolutionRow">
-              <div class="icon"><i class="bi bi-aspect-ratio"></i></div>
-              <div class="text"><div class="label">Secondary resolution</div><div class="value" id="secondaryCameraResolution">—</div></div>
-              <span class="badge-soft muted" id="secondaryCameraFps">— fps</span>
-            </div>
+            ${statusRows()}
             <div class="status-row">
               <div class="icon" id="audioIcon"><i class="bi bi-mic"></i></div>
               <div class="text"><div class="label">Microphone</div><div class="value" id="audioDevice">—</div></div>
@@ -469,14 +477,7 @@ export async function init(ctx) {
               <div class="icon"><i class="bi bi-cpu"></i></div>
               <div class="text"><div class="label">Encoder</div><div class="value" id="recordingEncoder">—</div></div>
             </div>
-            <div class="status-row">
-              <div class="icon"><i class="bi bi-clock-history"></i></div>
-              <div class="text"><div class="label">Primary last frame</div><div class="value" id="lastFrame_primary">—</div></div>
-            </div>
-            <div class="status-row">
-              <div class="icon"><i class="bi bi-clock-history"></i></div>
-              <div class="text"><div class="label">Secondary last frame</div><div class="value" id="lastFrame_secondary">—</div></div>
-            </div>
+            ${lastFrameRows()}
           </div>
         </div>
 
@@ -503,7 +504,6 @@ export async function init(ctx) {
     activeFeeds[feed.id] = feed;
   }
   const primaryFeed = activeFeeds.primary;
-  const secondaryFeed = activeFeeds.secondary;
   syncGridLayout();
 
   let socket = null;
@@ -543,8 +543,11 @@ export async function init(ctx) {
   function applyCameras(cameras) {
     if (!Array.isArray(cameras)) return;
     for (const camera of cameras) {
-      const id = camera.camera_id === "secondary" ? "secondary" : "primary";
-      const feed = activeFeeds[id];
+      const meta = feedForIndex(camera.camera_index)
+        || CAMERA_FEEDS.find((feed) => feed.id === camera.camera_id)
+        || CAMERA_FEEDS.find((feed) => feed.id === "primary");
+      if (!meta || Math.abs(meta.index - Number(camera.camera_index || meta.index)) > 1) continue;
+      const feed = activeFeeds[meta.id];
       if (!feed) continue;
       const enabled = camera.enabled !== false;
       feed.setEnabled(enabled);
@@ -595,7 +598,9 @@ export async function init(ctx) {
       const cameraIndex = view.getUint8(1);
       const timestamp = view.getFloat64(2, false);
       const jpeg = new Blob([data.slice(18)], { type: "image/jpeg" });
-      const feed = cameraIndex === 1 ? secondaryFeed : primaryFeed;
+      const meta = feedForIndex(cameraIndex);
+      const feed = meta ? activeFeeds[meta.id] : null;
+      if (!feed) return;
       feed.enqueue(jpeg, timestamp, data.byteLength - 18);
       return;
     }
@@ -1023,7 +1028,7 @@ export async function init(ctx) {
     byId("motionSensitivity").textContent = `${motion.sensitivity ?? "—"} / 100`;
     setBadge(byId("motionBadge"), active ? "ok" : motion.enabled === false ? "muted" : "info", active ? "Motion" : motion.enabled === false ? "Disabled" : "Clear");
     primaryFeed.motionActive = active;
-    setStatusIcon(byId("cameraIcon"), active ? "warn" : primaryFeed.online ? "ok" : "danger");
+    setStatusIcon(sideEl(primaryFeed, "icon"), active ? "warn" : primaryFeed.online ? "ok" : "danger");
     if (active) primaryFeed.setStreamState("warning", "Motion");
     else if (primaryFeed.enabled && primaryFeed.renderedOnce) primaryFeed.setStreamState("ok", "Live");
   }

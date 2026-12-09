@@ -950,3 +950,89 @@ class Recorder:
             ", audio" if has_audio else "",
             f", {job.dropped} frames dropped" if job.dropped else "",
         )
+
+
+class RecorderPool:
+    """One independent recording pipeline per camera.
+
+    The single ``Recorder`` owns one active session, so feeding frames from
+    several cameras into it would mix them into one file.  This pool hides
+    that detail from the rest of the app: callers get the same
+    ``configure``/``start``/``stop``/``status`` API, while each camera gets its
+    own recorder and therefore its own recordings and motion events.
+    """
+
+    def __init__(
+        self,
+        db: Database,
+        paths: AppPaths,
+        settings: RuntimeSettings,
+        audio: AudioManager,
+        on_motion_alert: Optional[Callable[[dict], None]] = None,
+    ) -> None:
+        self._db = db
+        self._paths = paths
+        self._settings = settings
+        self._audio = audio
+        self._on_motion_alert = on_motion_alert
+        self._lock = threading.RLock()
+        self._recorders: dict[str, Recorder] = {}
+        self._started = False
+
+    def for_camera(self, camera_id: str) -> Recorder:
+        """Return (and lazily create) the recorder for one camera."""
+
+        with self._lock:
+            recorder = self._recorders.get(camera_id)
+            if recorder is None:
+                recorder = Recorder(
+                    self._db,
+                    self._paths,
+                    self._settings,
+                    self._audio,
+                    on_motion_alert=self._on_motion_alert,
+                )
+                self._recorders[camera_id] = recorder
+                if self._started:
+                    recorder.start()
+                LOG.info("Recorder attached to camera %s", camera_id)
+            return recorder
+
+    def configure(self, settings: RuntimeSettings) -> None:
+        with self._lock:
+            self._settings = settings
+            for recorder in self._recorders.values():
+                recorder.configure(settings)
+
+    def start(self) -> None:
+        with self._lock:
+            self._started = True
+            for recorder in self._recorders.values():
+                recorder.start()
+
+    def stop(self) -> None:
+        with self._lock:
+            self._started = False
+            for recorder in self._recorders.values():
+                recorder.stop()
+
+    def status(self) -> dict[str, Any]:
+        with self._lock:
+            recorders = dict(self._recorders)
+        statuses = {cam_id: recorder.status() for cam_id, recorder in recorders.items()}
+        primary = statuses.get("primary")
+        if primary is None and statuses:
+            primary = next(iter(statuses.values()))
+        result: dict[str, Any] = dict(primary or {
+            "mode": self._settings.recording.mode,
+            "active": False,
+            "processing": False,
+            "encoder": "",
+            "queue": 0,
+            "dropped": 0,
+        })
+        result["cameras"] = statuses
+        result["active_cameras"] = [
+            cam_id for cam_id, status in statuses.items() if status.get("active")
+        ]
+        return result

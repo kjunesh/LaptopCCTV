@@ -4,7 +4,7 @@ Protocol (binary WebSocket messages)
 ------------------------------------
 Video frame::
 
-    b"V" | timestamp (float64, big endian) | frame_id (uint64) | JPEG bytes
+    b"V" | camera index (uint8) | timestamp (float64, big endian) | frame_id (uint64) | JPEG bytes
 
 Audio packet::
 

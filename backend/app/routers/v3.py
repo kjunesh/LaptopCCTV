@@ -89,6 +89,8 @@ async def add_camera(
     user: User = Depends(get_current_user),
 ):
     """Add a new camera."""
+    if len(services.multi_cam.list_cameras()) >= 4:
+        raise HTTPException(status_code=400, detail="At most 4 cameras are supported")
     from ..camera_sources import CameraType, CameraBackend
     try:
         cam_id = services.multi_cam.add_camera(

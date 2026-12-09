@@ -61,19 +61,18 @@ The lifespan in `backend/app/main.py`:
 1. Creates the SQLite schema if needed.
 2. Loads/creates runtime settings.
 3. Initializes security and creates a setup token if no users exist.
-4. Constructs the services (database, settings, security, audio, recorder,
-   primary camera, secondary camera, retention, hub, alerts, DDNS, system
-   monitor).
-5. Subscribes to settings changes and wires primary camera →
-   recorder/hub, secondary camera → hub, and audio → hub.
-6. Starts the recorder, retention, audio, primary camera, the secondary camera
-   when enabled, DDNS and a public-IP refresh.
+4. Constructs the services (database, settings, security, audio, recorder pool,
+   cameras, retention, hub, alerts, DDNS, system monitor).
+5. Subscribes to settings changes and attaches each camera to its own recorder
+   in the pool and to the hub; audio is published to the hub.
+6. Starts the recorders, retention, audio, every enabled camera, DDNS and a
+   public-IP refresh.
 7. Starts the periodic housekeeping task.
 
-Shutdown reverses the order: stop DDNS, secondary camera, primary camera,
-retention, recorder (finalizing open files), audio and alerts, then dispose of
-the database. `SIGINT`/`SIGTERM` and the Windows service stop path both trigger
-the lifespan shutdown.
+Shutdown reverses the order: stop DDNS, cameras, recorders (finalizing open
+files), retention, audio, alerts and the hub, then dispose of the database.
+`SIGINT`/`SIGTERM` and the Windows service stop path both trigger the lifespan
+shutdown.
 
 ## Media pipeline
 
@@ -152,7 +151,7 @@ caches a deep copy. Listeners are notified after a successful update:
 ```text
 PUT /api/settings
   → SettingsStore.update (validate + persist)
-  → listener: primary/secondary camera.reconfigure, recorder.configure,
+  → listener: every camera reconfigures, recorder pool configures,
               audio.configure, ddns.reconfigure
 ```
 

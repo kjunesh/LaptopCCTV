@@ -143,11 +143,12 @@ accepts the same capture and JPEG fields as `camera`, plus `enabled`.
 | `snapshot_quality` | 90 | 50-95 | `/api/stream/snapshot.jpg?camera=secondary` default. |
 | `brightness` | 100 | 50-200 | Software brightness applied to captured frames (100 is unchanged). |
 
-Recording, motion events, alerts and audio remain on the primary camera. The
-server rejects enabling the secondary camera with the same `source` as the
-primary camera. On a laptop where the USB camera is source `2` and the
-integrated webcam is source `0`, configure the integrated webcam as the
-secondary camera.
+Recording, motion events and alerts are available on every enabled camera;
+live audio and talkback stay with the primary camera. The server rejects two
+enabled cameras with the same `source`. On a laptop where the USB camera is
+source `2` and the integrated webcam is source `0`, configure the integrated
+webcam as the secondary camera. Camera 3 and Camera 4 use `cameras.camera3`
+and `cameras.camera4` in the same settings map.
 
 ### `audio`
 
