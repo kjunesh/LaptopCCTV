@@ -38,6 +38,10 @@ function badge(ok, text, okText = "Online") {
     : `<span class="badge-soft danger"><span class="status-dot status-dot-danger"></span>${text}</span>`;
 }
 
+function readonlyItem(label, value) {
+  return `<div class="readonly-item"><div class="label">${label}</div><div class="value">${value}</div></div>`;
+}
+
 export async function init(ctx) {
   const content = byId("pageContent");
   let info = null;
