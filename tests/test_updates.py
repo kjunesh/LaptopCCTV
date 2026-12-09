@@ -37,6 +37,24 @@ def test_normalize_github_release() -> None:
     assert manifest["notes"] == "Faster startup"
 
 
+def test_normalize_github_release_prefers_asset_over_api_url() -> None:
+    manifest = normalize_manifest(
+        {
+            "tag_name": "v3.0.0",
+            "url": "https://api.github.com/repos/kjunesh/LaptopCCTV/releases/1",
+            "html_url": "https://github.com/kjunesh/LaptopCCTV/releases/tag/v3.0.0",
+            "assets": [
+                {
+                    "name": "Lycandrone-Server-Setup-3.0.0.exe",
+                    "browser_download_url": "https://github.com/kjunesh/LaptopCCTV/releases/download/v3.0.0/setup.exe",
+                }
+            ],
+        }
+    )
+    assert manifest["latest_version"] == "v3.0.0"
+    assert manifest["download_url"].endswith("/releases/download/v3.0.0/setup.exe")
+
+
 def test_normalize_rejects_unsafe_download() -> None:
     manifest = normalize_manifest({"version": "9.9.9", "download_url": "javascript:alert(1)"})
     assert manifest["download_url"] == ""

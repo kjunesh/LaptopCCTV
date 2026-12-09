@@ -58,9 +58,13 @@ def normalize_manifest(payload: Any) -> dict[str, Any]:
 
     version = payload.get("version") or payload.get("latest_version") or payload.get("tag_name")
     notes = payload.get("notes") or payload.get("release_notes") or payload.get("body") or ""
-    download = payload.get("download_url") or payload.get("url") or ""
+    download = payload.get("download_url") or ""
     published = payload.get("published_at") or payload.get("date") or ""
 
+    # GitHub's release object has both an API ``url`` and an ``html_url`` for
+    # the release page.  Prefer the actual installer asset, then the release
+    # page, and only use ``url`` as a download link for compact custom
+    # manifests that have no assets or release page.
     assets = payload.get("assets")
     if isinstance(assets, list) and not download:
         preferred = next(
@@ -73,9 +77,20 @@ def normalize_manifest(payload: Any) -> dict[str, Any]:
             ),
             None,
         )
-        download = preferred or payload.get("html_url") or ""
+        if not preferred:
+            preferred = next(
+                (
+                    asset.get("browser_download_url")
+                    for asset in assets
+                    if isinstance(asset, dict) and asset.get("browser_download_url")
+                ),
+                None,
+            )
+        download = preferred or ""
     if not download:
         download = payload.get("html_url") or ""
+    if not download:
+        download = payload.get("url") or ""
 
     if download:
         parsed = urlparse(str(download))
