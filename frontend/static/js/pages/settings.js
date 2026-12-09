@@ -170,6 +170,22 @@ export async function init(ctx) {
               ${numField("camera.low_stream_quality", "Low-bandwidth quality", 30, 90, 1)}
               ${numField("camera.snapshot_quality", "Snapshot quality", 50, 95, 1, "JPEG quality for snapshots and thumbnails.")}
               ${numField("camera.brightness", "Brightness", 50, 200, 1, "100 is normal. Higher values brighten the live view, snapshots and recordings.")}
+              <div class="col-12"><hr class="hr-soft my-2"></div>
+              <div class="col-12">
+                <h4 class="h6 mb-1"><i class="bi bi-moon-stars me-2"></i>Low-light / night vision</h4>
+                <p class="small text-muted-soft mb-0">Adaptive enhancement for dim scenes. It lifts the light the sensor captured; it cannot create light in total darkness.</p>
+              </div>
+              ${checkField("camera.night_vision_enabled", "Enable low-light boost", "Fades in automatically when the scene is darker than the threshold.", "col-sm-6 col-xl-4")}
+              ${selectField("camera.night_vision_mode", "Night look", [
+                { value: "auto", label: "Auto colour" },
+                { value: "mono", label: "Black & white" },
+                { value: "green", label: "Green night vision" },
+              ], "Mono and green hide colour noise in very dim light.", "col-sm-6 col-xl-4")}
+              ${rangeField("camera.night_vision_strength", "Enhancement strength", 0, 100, 5, "Higher values lift shadows more, with more visible grain.", "col-sm-6 col-xl-4")}
+              ${numField("camera.night_vision_threshold", "Activate below brightness", 0, 120, 1, "Average scene brightness from 0 to 255. 50 suits a dim room.", "int", "col-sm-6 col-xl-4")}
+              <div class="col-12">
+                <div class="hint-box"><i class="bi bi-lightbulb"></i><span>Logitech C920 has a permanent IR-cut filter, so an IR illuminator will not help it. Use a visible-light lamp, lower the camera FPS to allow a longer exposure, or use an IR-capable camera with an IR light for true night vision.</span></div>
+              </div>
             </div>
 
             <hr class="hr-soft my-3">
@@ -204,6 +220,19 @@ export async function init(ctx) {
               ${numField("secondary_camera.low_stream_quality", "Low-bandwidth quality", 30, 90, 1)}
               ${numField("secondary_camera.snapshot_quality", "Snapshot quality", 50, 95, 1, "JPEG quality for secondary snapshots.")}
               ${numField("secondary_camera.brightness", "Brightness", 50, 200, 1, "100 is normal. Higher values brighten the secondary live view.")}
+              <div class="col-12"><hr class="hr-soft my-2"></div>
+              <div class="col-12">
+                <h4 class="h6 mb-1"><i class="bi bi-moon-stars me-2"></i>Secondary low-light / night vision</h4>
+                <p class="small text-muted-soft mb-0">Same adaptive enhancement as the primary camera. It needs some light; see the primary camera note for hardware limits.</p>
+              </div>
+              ${checkField("secondary_camera.night_vision_enabled", "Enable low-light boost", "Fades in automatically when the secondary scene is dim.", "col-sm-6 col-xl-4")}
+              ${selectField("secondary_camera.night_vision_mode", "Night look", [
+                { value: "auto", label: "Auto colour" },
+                { value: "mono", label: "Black & white" },
+                { value: "green", label: "Green night vision" },
+              ], "Mono and green hide colour noise in very dim light.", "col-sm-6 col-xl-4")}
+              ${rangeField("secondary_camera.night_vision_strength", "Enhancement strength", 0, 100, 5, "Higher values lift shadows more, with more visible grain.", "col-sm-6 col-xl-4")}
+              ${numField("secondary_camera.night_vision_threshold", "Activate below brightness", 0, 120, 1, "Average scene brightness from 0 to 255. 50 suits a dim room.", "int", "col-sm-6 col-xl-4")}
             </div>
             <div class="hint-box mt-3"><i class="bi bi-info-circle"></i><span>The primary and secondary cameras must use different sources. A USB webcam that is open in the Windows Camera app cannot be used by the service.</span></div>
 
@@ -569,6 +598,13 @@ export async function init(ctx) {
       readonlyItem("Source", sourceValue),
       readonlyItem("Resolution", ctx.esc(`${camera.width || "—"} × ${camera.height || "—"}`)),
       readonlyItem("Measured FPS", ctx.esc(camera.fps ?? "—")),
+      readonlyItem("Night vision", (() => {
+        const night = camera.night_vision;
+        if (!night || !night.enabled) return '<span class="badge-soft muted">Off</span>';
+        if (night.too_dark) return '<span class="badge-soft warning">Too dark — add light</span>';
+        if (night.active) return `<span class="badge-soft ok">Active · ${ctx.esc(night.level ?? 1)}</span>`;
+        return '<span class="badge-soft muted">Standby</span>';
+      })()),
       readonlyItem("Reconnects", ctx.esc(camera.reconnects ?? 0)),
       readonlyItem("Last frame", camera.last_frame_age_s === null || camera.last_frame_age_s === undefined ? "—" : `${ctx.esc(camera.last_frame_age_s)}s ago`),
       readonlyItem("Video encoder", ctx.esc(ffmpeg)),

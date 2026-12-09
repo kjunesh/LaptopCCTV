@@ -27,6 +27,7 @@ except ImportError:  # pragma: no cover - psutil is part of the runtime bundle
     psutil = None
 
 from .motion import MotionDetector, MotionResult
+from .night_vision import NightVisionProcessor
 from .settings_store import CameraSettings, MotionSettings
 from .utils import format_bytes, get_lan_ip, parse_camera_source
 
@@ -112,6 +113,7 @@ class CameraSource(abc.ABC):
         self._lock = threading.RLock()
         self._frame_condition = threading.Condition(self._lock)
         self._motion = MotionDetector(motion_settings)
+        self._night_vision = NightVisionProcessor()
         self._stop = threading.Event()
         self._restart = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -217,6 +219,7 @@ class CameraSource(abc.ABC):
             self._close_capture()
         except Exception:
             LOG.exception("Camera %s failed to release capture during stop", self.info.id)
+        self._night_vision.reset()
         self._thread = None
         LOG.info("Camera %s capture thread stopped", self.info.id)
 
@@ -226,6 +229,7 @@ class CameraSource(abc.ABC):
             if motion is not None:
                 self._motion_settings = motion
                 self._motion.reconfigure(motion)
+            self._night_vision.reset()
         self._restart.set()
         with self._frame_condition:
             self._frame_condition.notify_all()
@@ -323,6 +327,11 @@ class CameraSource(abc.ABC):
                 "uptime_s": int(now - self._started_at),
                 "opened_at": self._opened_at,
                 "motion": self._motion.status,
+                "night_vision": self._night_vision.status(
+                    enabled=self._settings.night_vision_enabled,
+                    mode=self._settings.night_vision_mode,
+                    threshold=self._settings.night_vision_threshold,
+                ),
                 "recording": recorder_status,
                 "audio": audio_status,
                 "resources": resources,
@@ -526,6 +535,16 @@ class CameraSource(abc.ABC):
         brightness = int(getattr(settings, "brightness", 100) or 100)
         if brightness != 100:
             frame = cv2.convertScaleAbs(frame, alpha=brightness / 100.0, beta=0)
+
+        if not self._online:
+            self._night_vision.reset()
+        frame = self._night_vision.process(
+            frame,
+            enabled=bool(getattr(settings, "night_vision_enabled", False)),
+            mode=getattr(settings, "night_vision_mode", "auto"),
+            strength=int(getattr(settings, "night_vision_strength", 70) or 0),
+            threshold=int(getattr(settings, "night_vision_threshold", 50) or 0),
+        )
 
         height, width = frame.shape[:2]
         if width % 2 or height % 2:

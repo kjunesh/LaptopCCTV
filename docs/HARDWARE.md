@@ -146,6 +146,47 @@ feed:
 - The Windows Camera app, Teams or a browser tab can hold a camera open and
   prevent the service from using it. Close them before starting the service.
 
+### Low-light and night vision
+
+The **Camera → Low-light / night vision** controls apply adaptive enhancement
+to the live view, snapshots and recordings. It is software, not a different
+sensor:
+
+- `night_vision_enabled` turns the enhancement on.
+- `night_vision_mode` is `auto` (colour with denoised chroma), `mono` or
+  `green`.
+- `night_vision_strength` (0-100) controls how much shadows are lifted.
+- `night_vision_threshold` (0-120) is the average scene brightness below which
+  the boost fades in. Around 50 suits a dim room.
+
+The processor measures scene brightness first. It stays idle in a bright room,
+fades in as the scene darkens, and deliberately does not amplify a frame with no
+usable signal. The settings page reports **Too dark — add light** instead of
+turning sensor noise into a bright grey image. When the scene is dim try
+`mono`, a strength of 60-80 and a threshold of 50-70. The built-in **Night
+Vision** profile applies those values.
+
+A frame whose average brightness is below roughly 5/255 contains almost no
+recoverable detail. Add a visible-light lamp or move the camera to a lit area.
+This is the cheapest and most effective fix.
+
+#### Logitech C920 and infrared
+
+The C920 (including the HD Pro Webcam C920, USB `046D:082D`) has a permanent
+IR-cut filter and no IR illuminator. An 850 nm or 940 nm IR lamp will therefore
+not make it see in the dark. Its RightLight 2 processing can improve a dim
+visible-light scene, but it cannot create detail in a pitch-black room.
+
+True IR night vision requires either:
+
+- a camera with the IR-cut filter removed (or a dedicated night-vision camera),
+  plus an IR illuminator; or
+- a visible-light lamp that keeps the scene above the noise floor.
+
+Do not remove the C920 filter unless you accept losing normal colour video and
+possibly damaging the camera. A separate IR-capable camera is the practical
+choice.
+
 ## Microphone
 
 - Any Windows capture device works if `sounddevice` can open it.

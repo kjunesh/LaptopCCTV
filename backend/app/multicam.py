@@ -102,6 +102,10 @@ class CameraProfile:
     low_stream_fps: int = 5
     low_stream_quality: int = 55
     brightness: int = 100
+    night_vision_enabled: bool = False
+    night_vision_mode: str = "auto"
+    night_vision_strength: int = 70
+    night_vision_threshold: int = 50
 
 
 @dataclass
@@ -164,6 +168,7 @@ class MultiCameraManager:
                 id="night", name="Night Vision",
                 width=1280, height=720, fps=10, stream_fps=8,
                 jpeg_quality=60, low_stream_width=640, low_stream_fps=4, low_stream_quality=50,
+                night_vision_enabled=True, night_vision_strength=80, night_vision_threshold=60,
             ),
             "low_bandwidth": CameraProfile(
                 id="low_bandwidth", name="Low Bandwidth",
@@ -181,6 +186,25 @@ class MultiCameraManager:
         runtime = self._settings_store.get()
         for cam_id, cam_data in runtime.cameras.items():
             self._create_source(cam_id, cam_data, runtime.motion)
+
+        for profile_id, profile in runtime.profiles.items():
+            self._profiles[profile_id] = CameraProfile(
+                id=profile_id,
+                name=profile.name,
+                width=profile.width,
+                height=profile.height,
+                fps=profile.fps,
+                stream_fps=profile.stream_fps,
+                jpeg_quality=profile.jpeg_quality,
+                low_stream_width=profile.low_stream_width,
+                low_stream_fps=profile.low_stream_fps,
+                low_stream_quality=profile.low_stream_quality,
+                brightness=profile.brightness,
+                night_vision_enabled=profile.night_vision_enabled,
+                night_vision_mode=profile.night_vision_mode,
+                night_vision_strength=profile.night_vision_strength,
+                night_vision_threshold=profile.night_vision_threshold,
+            )
 
         if runtime.groups:
             for grp_id, grp_data in runtime.groups.items():
@@ -500,6 +524,10 @@ class MultiCameraManager:
         settings.low_stream_fps = profile.low_stream_fps
         settings.low_stream_quality = profile.low_stream_quality
         settings.brightness = profile.brightness
+        settings.night_vision_enabled = profile.night_vision_enabled
+        settings.night_vision_mode = profile.night_vision_mode
+        settings.night_vision_strength = profile.night_vision_strength
+        settings.night_vision_threshold = profile.night_vision_threshold
 
         cam.reconfigure(settings)
         self._persist_camera(cam_id, self._camera_infos[cam_id], settings)
@@ -771,7 +799,11 @@ class MultiCameraManager:
             width=profile.width, height=profile.height, fps=profile.fps,
             stream_fps=profile.stream_fps, jpeg_quality=profile.jpeg_quality,
             low_stream_width=profile.low_stream_width, low_stream_fps=profile.low_stream_fps,
-            low_stream_quality=profile.low_stream_quality, brightness=profile.brightness
+            low_stream_quality=profile.low_stream_quality, brightness=profile.brightness,
+            night_vision_enabled=profile.night_vision_enabled,
+            night_vision_mode=profile.night_vision_mode,
+            night_vision_strength=profile.night_vision_strength,
+            night_vision_threshold=profile.night_vision_threshold,
         )
         profiles = {p.id: p.__dict__ for p in self._profiles.values()}
         self._settings_store.update({"profiles": profiles}, replace={"profiles"})

@@ -67,6 +67,13 @@ class CameraV3Settings(BaseModel):
     snapshot_quality: int = Field(90, ge=50, le=95)
     brightness: int = Field(100, ge=50, le=200)
 
+    # Software low-light enhancement.  The camera still needs some light;
+    # this lifts detail and suppresses noise in dim scenes.
+    night_vision_enabled: bool = False
+    night_vision_mode: Literal["auto", "mono", "green"] = "auto"
+    night_vision_strength: int = Field(70, ge=0, le=100)
+    night_vision_threshold: int = Field(50, ge=0, le=120)
+
     auto_fallback: bool = True
 
     onvif_config: Optional[dict] = None
@@ -136,6 +143,10 @@ class CameraProfileSettings(BaseModel):
     low_stream_fps: int = Field(5, ge=1, le=15)
     low_stream_quality: int = Field(55, ge=30, le=90)
     brightness: int = Field(100, ge=50, le=200)
+    night_vision_enabled: bool = False
+    night_vision_mode: Literal["auto", "mono", "green"] = "auto"
+    night_vision_strength: int = Field(70, ge=0, le=100)
+    night_vision_threshold: int = Field(50, ge=0, le=120)
 
     @field_validator("width", "height", "low_stream_width")
     @classmethod
@@ -414,6 +425,29 @@ _LEGACY_CAMERA_DEFAULTS = {
 }
 
 
+_NIGHT_PROFILE_DEFAULTS = {
+    "night_vision_enabled": True,
+    "night_vision_strength": 80,
+    "night_vision_threshold": 60,
+}
+
+
+def _migrate_night_profile(profiles: Any) -> None:
+    """Give the built-in Night Vision profile its low-light defaults once.
+
+    Older releases stored the profile without the night-vision fields.  Fill
+    them only when they are absent, so an explicit user choice is preserved.
+    """
+
+    if not isinstance(profiles, dict):
+        return
+    night = profiles.get("night")
+    if not isinstance(night, dict):
+        return
+    for key, value in _NIGHT_PROFILE_DEFAULTS.items():
+        night.setdefault(key, value)
+
+
 def _migrate_legacy_cameras(data: dict[str, Any]) -> dict[str, Any]:
     """Fold v2 ``camera`` / ``secondary_camera`` keys into the v3 map."""
 
@@ -542,8 +576,8 @@ def default_settings() -> RuntimeSettings:
         }
     )
     defaults.profiles = {
-        "day": CameraProfileSettings(id="day", name="Daytime", width=1920, height=1080, fps=15, stream_fps=10, jpeg_quality=70, low_stream_width=640, low_stream_fps=5, low_stream_quality=55),
-        "night": CameraProfileSettings(id="night", name="Night Vision", width=1280, height=720, fps=10, stream_fps=8, jpeg_quality=60, low_stream_width=640, low_stream_fps=4, low_stream_quality=50),
+        "day": CameraProfileSettings(id="day", name="Daytime", width=1920, height=1080, fps=15, stream_fps=10, jpeg_quality=70, low_stream_width=640, low_stream_fps=5, low_stream_quality=55, night_vision_enabled=False),
+        "night": CameraProfileSettings(id="night", name="Night Vision", width=1280, height=720, fps=10, stream_fps=8, jpeg_quality=60, low_stream_width=640, low_stream_fps=4, low_stream_quality=50, night_vision_enabled=True, night_vision_strength=80, night_vision_threshold=60),
         "low_bandwidth": CameraProfileSettings(id="low_bandwidth", name="Low Bandwidth", width=640, height=480, fps=5, stream_fps=3, jpeg_quality=40, low_stream_width=320, low_stream_fps=2, low_stream_quality=30),
         "high_quality": CameraProfileSettings(id="high_quality", name="High Quality", width=2560, height=1440, fps=30, stream_fps=15, jpeg_quality=85, low_stream_width=1280, low_stream_fps=8, low_stream_quality=70),
     }
@@ -622,6 +656,7 @@ class SettingsStore:
             value = stored.get(map_key)
             if isinstance(value, dict):
                 merged[map_key] = copy.deepcopy(value)
+        _migrate_night_profile(merged.get("profiles"))
         try:
             return RuntimeSettings.model_validate(merged)
         except ValidationError as exc:

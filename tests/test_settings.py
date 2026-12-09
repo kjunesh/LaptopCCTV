@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import smtplib
 
 import pytest
@@ -9,17 +10,21 @@ from pydantic import ValidationError
 
 from app.alerts import AlertService, _smtp_error_detail, _smtp_is_transient
 from app.database import Database
+from app.models import Setting
 from app.settings_store import (
     MASK,
     AlertSettings,
     CameraSettings,
+    CameraV3Settings,
     DdnsSettings,
     MotionSettings,
     RecordingSettings,
     RuntimeSettings,
     SecuritySettings,
     SettingsStore,
+    default_settings,
 )
+from app.utils import utcnow
 
 
 def test_defaults() -> None:
@@ -327,3 +332,100 @@ def test_camera_usb_fallback_and_update_settings(settings_store: SettingsStore) 
 
     with pytest.raises(ValidationError):
         settings_store.update({"system": {"update_manifest_url": "file:///etc/passwd"}})
+
+
+def test_camera_night_vision_round_trip(settings_store: SettingsStore) -> None:
+    settings_store.update(
+        {
+            "camera": {
+                "night_vision_enabled": True,
+                "night_vision_mode": "mono",
+                "night_vision_strength": 65,
+                "night_vision_threshold": 45,
+            }
+        }
+    )
+    camera = settings_store.get().camera
+    assert camera.night_vision_enabled is True
+    assert camera.night_vision_mode == "mono"
+    assert camera.night_vision_strength == 65
+    assert camera.night_vision_threshold == 45
+    secondary = settings_store.get().secondary_camera
+    assert secondary.night_vision_enabled is False
+
+
+def test_night_vision_defaults_and_validation() -> None:
+    settings = RuntimeSettings()
+    assert settings.camera.night_vision_enabled is False
+    assert settings.camera.night_vision_mode == "auto"
+    assert settings.camera.night_vision_strength == 70
+    assert settings.camera.night_vision_threshold == 50
+
+    night_profile = default_settings().profiles["night"]
+    assert night_profile.night_vision_enabled is True
+    assert night_profile.night_vision_strength == 80
+    assert night_profile.night_vision_threshold == 60
+    assert default_settings().profiles["day"].night_vision_enabled is False
+
+    with pytest.raises(ValidationError):
+        CameraV3Settings(night_vision_mode="thermal")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        CameraV3Settings(night_vision_strength=101)
+    with pytest.raises(ValidationError):
+        CameraV3Settings(night_vision_threshold=121)
+
+
+def test_legacy_night_profile_is_upgraded(database: Database) -> None:
+    stored = {
+        "profiles": {
+            "night": {
+                "id": "night",
+                "name": "Night Vision",
+                "width": 1280,
+                "height": 720,
+                "fps": 10,
+                "stream_fps": 8,
+                "jpeg_quality": 60,
+                "low_stream_width": 640,
+                "low_stream_fps": 4,
+                "low_stream_quality": 50,
+            }
+        }
+    }
+    with database.session() as session:
+        session.add(Setting(key="runtime", value=json.dumps(stored), updated_at=utcnow()))
+
+    profile = SettingsStore(database).get().profiles["night"]
+    assert profile.night_vision_enabled is True
+    assert profile.night_vision_mode == "auto"
+    assert profile.night_vision_strength == 80
+    assert profile.night_vision_threshold == 60
+
+
+def test_explicit_night_profile_choice_is_preserved(database: Database) -> None:
+    stored = {
+        "profiles": {
+            "night": {
+                "id": "night",
+                "name": "Night Vision",
+                "width": 1280,
+                "height": 720,
+                "fps": 10,
+                "stream_fps": 8,
+                "jpeg_quality": 60,
+                "low_stream_width": 640,
+                "low_stream_fps": 4,
+                "low_stream_quality": 50,
+                "night_vision_enabled": False,
+                "night_vision_strength": 25,
+                "night_vision_threshold": 30,
+            }
+        }
+    }
+    with database.session() as session:
+        session.add(Setting(key="runtime", value=json.dumps(stored), updated_at=utcnow()))
+
+    profile = SettingsStore(database).get().profiles["night"]
+    assert profile.night_vision_enabled is False
+    assert profile.night_vision_strength == 25
+    assert profile.night_vision_threshold == 30
