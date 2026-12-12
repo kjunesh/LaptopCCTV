@@ -4,6 +4,7 @@
 - RDP connection established to remote machine (100.89.6.24)
 - User `666` has administrator privileges
 - Installer file available at: `C:\Users\Admin\Documents\Default Project\LaptopCCTV\dist\Lycandrone-Server-Setup-3.0.0.exe`
+  or download it from https://github.com/kjunesh/LaptopCCTV/releases/latest
 
 ## Steps
 

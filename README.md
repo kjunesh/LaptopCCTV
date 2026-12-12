@@ -8,8 +8,20 @@ and a Windows service that starts at boot without a signed-in user.
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?logo=windows&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)
+[![Download installer](https://img.shields.io/badge/Download-Windows%20EXE-2ea44f?logo=github)](https://github.com/kjunesh/LaptopCCTV/releases/latest)
 
 > **Status:** Version 3.0.0. Multi-camera support (local, IP/RTSP, ONVIF, virtual), camera groups/profiles, AI-powered detection (YOLO), scheduling/automation, cloud backup (S3/FTP/WebDAV), webhook integrations, and a first-run multi-camera setup wizard. The application, dashboard, logo-themed UI, recording pipeline, WebSocket A/V, camera discovery, USB auto-fallback, online update checks, Windows service host and installer sources are included. The camera pipeline was validated with the built-in simulator, a real microphone and two physical cameras; validate webcam access on your target laptop, especially when running as a Windows service (see [Session 0](#known-limitations)).
+
+## Download installer
+
+The Windows installer is published as a **GitHub Release asset**, not as a file
+in this repository (`dist/` is intentionally gitignored because the offline
+bundle is ~211 MB). To install:
+
+- **[Download Lycandrone-Server-Setup-3.0.0.exe](https://github.com/kjunesh/LaptopCCTV/releases/download/v3.0.0/Lycandrone-Server-Setup-3.0.0.exe)**
+- [Browse all releases](https://github.com/kjunesh/LaptopCCTV/releases/latest)
+
+SHA-256: `AB38758169F4588A647465D65D73F56FCA04D83E57CE35A211FE9F19722CE5E4`
 
 ## Features
 
@@ -98,6 +110,10 @@ different source index, such as the integrated webcam while a USB camera stays
 primary. Up to four cameras are supported.
 
 ## Install as a Windows service
+
+You can either download the ready-made installer from
+[Releases](https://github.com/kjunesh/LaptopCCTV/releases/latest) or build it
+from source:
 
 ```powershell
 # From an elevated prompt after creating .venv and installing dependencies:
