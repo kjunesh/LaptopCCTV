@@ -196,6 +196,7 @@ class RecordingSettings(BaseModel):
     retention_days: int = Field(14, ge=1, le=3650)
     event_retention_days: int = Field(90, ge=1, le=3650)
     max_storage_gb: float = Field(50.0, ge=0.5, le=10000)
+    bitrate_mbps: float = Field(2.0, ge=0.1, le=50)
     directory: str = ""
 
     @field_validator("directory")
@@ -372,7 +373,7 @@ class ScheduleSettings(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4())[:8])
     name: str = "Schedule"
     camera_ids: list[str] = Field(default_factory=list)
-    type: Literal["recording", "motion", "profile", "privacy"] = "recording"
+    type: Literal["recording", "recording_mode", "motion", "profile", "privacy"] = "recording"
     cron_expression: str = "0 22 * * 1-5"
     config: dict = Field(default_factory=dict)
     timezone: str = "UTC"

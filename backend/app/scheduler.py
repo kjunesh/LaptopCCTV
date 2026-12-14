@@ -48,8 +48,9 @@ class ScheduledJob:
 class ScheduleManager:
     """Manages scheduled tasks for cameras and system."""
 
-    def __init__(self, multi_cam: MultiCameraManager) -> None:
+    def __init__(self, multi_cam: MultiCameraManager, recorder: Any = None) -> None:
         self._multi_cam = multi_cam
+        self._recorder = recorder
         self._scheduler: Optional[BackgroundScheduler] = None
         self._jobs: dict[str, ScheduledJob] = {}
         self._pending: dict[str, ScheduleSettings] = {}
@@ -194,6 +195,8 @@ class ScheduleManager:
     def _get_schedule_action(self, schedule: ScheduleSettings) -> Optional[Callable]:
         if schedule.type == "recording":
             return self._recording_schedule
+        elif schedule.type == "recording_mode":
+            return self._recording_mode_schedule
         elif schedule.type == "motion":
             return self._motion_schedule
         elif schedule.type == "profile":
@@ -219,6 +222,19 @@ class ScheduleManager:
                 cam.reconfigure(cam_settings)
 
         LOG.info("Recording schedule %s: %s for cameras %s", schedule.name, "enabled" if enabled else "disabled", camera_ids or "all")
+
+    def _recording_mode_schedule(self, schedule: ScheduleSettings) -> None:
+        """Switch the active recording mode (runtime only, not persisted)."""
+
+        mode = schedule.config.get("mode")
+        if mode not in {"off", "motion", "continuous"}:
+            LOG.warning("Recording-mode schedule %s has invalid mode %r", schedule.name, mode)
+            return
+        if self._recorder is None or not hasattr(self._recorder, "set_mode"):
+            LOG.warning("Recording-mode schedule %s: no recorder attached", schedule.name)
+            return
+        self._recorder.set_mode(mode)
+        LOG.info("Recording-mode schedule %s: mode=%s", schedule.name, mode)
 
     def _motion_schedule(self, schedule: ScheduleSettings) -> None:
         enabled = schedule.config.get("enabled", True)

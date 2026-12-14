@@ -40,8 +40,10 @@ SHA-256: `AB38758169F4588A647465D65D73F56FCA04D83E57CE35A211FE9F19722CE5E4`
   and checks a configurable HTTPS release manifest for new versions and
   installer links.
 - **Recording** – continuous or motion-triggered H.264/AAC MP4 files with
-  post-roll, thumbnails, snapshots and event links. Uses the bundled
-  `imageio-ffmpeg` binary and falls back to OpenCV when ffmpeg is unavailable.
+  post-roll, thumbnails, snapshots and event links. A daily timer can switch to
+  continuous recording only during chosen hours, and the page estimates storage
+  needs. Uses the bundled `imageio-ffmpeg` binary and falls back to OpenCV when
+  ffmpeg is unavailable.
 - **Motion detection** – adjustable sensitivity, minimum area, cooldown,
   consecutive-frame confirmation and optional saved snapshots.
 - **Dashboard** – dark and light responsive Bootstrap 5 UI in the Lycandrone

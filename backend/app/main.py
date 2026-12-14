@@ -150,7 +150,7 @@ def create_app(
 
         # Initialize v3 services
         ai_detection = AIDetectionManager(str(paths.data_dir / "models"))
-        scheduler = ScheduleManager(multi_cam)
+        scheduler = ScheduleManager(multi_cam, recorder)
         rules_engine = ActionRuleEngine(multi_cam, settings)
         cloud_backup = CloudBackupManager(paths.data_dir, multi_cam)
         webhook_manager = WebhookManager()

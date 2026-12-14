@@ -15,6 +15,35 @@ are not blocked by disk I/O.
 Change the mode under **Settings → Recording**. A mode change closes the
 current session and applies immediately.
 
+### Continuous recording timer
+
+**Settings → Recording → Continuous recording timer** adds a daily window. Set
+the start and end times, choose what mode applies outside the window (motion
+detection or no video files), pick the camera timezone, and save. Two schedules
+are created automatically:
+
+- `recording_timer_start` — switches the recorder to `continuous`.
+- `recording_timer_end` — switches it to the chosen outside-window mode.
+
+The switch is a runtime override: it changes the active recorder mode on the
+next processed frame but does **not** overwrite the base `recording.mode` in
+settings. That means an unrelated settings save or a service restart returns to
+the base mode until the next scheduled trigger. An end time earlier than the
+start time (for example 18:00 to 06:00) runs past midnight. Times use the
+configured IANA timezone, so daylight saving changes are handled correctly.
+
+If APScheduler is unavailable, schedules are silently disabled. Use the System
+page logs to confirm the schedule manager started.
+
+### Storage estimate
+
+The Recording page estimates daily storage with the standard surveillance
+formula: `GB/day ≈ bitrate (Mbps) × 10.8 × cameras × hours/24`. Enter the
+average H.264 bitrate for one camera (2 Mbps is a reasonable starting point),
+and the page shows GB/day, the space needed for the retention period, and
+whether the configured storage cap will last. Event/motion recording uses less
+than the continuous estimate because it records only part of each day.
+
 ### Motion mode
 
 1. The motion detector evaluates frames at up to 10 checks per second.

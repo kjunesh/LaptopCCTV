@@ -335,6 +335,20 @@ class Recorder:
                 self._pending_restart = True
                 self._next_start_attempt = 0.0
 
+    def set_mode(self, mode: str) -> None:
+        """Change the active recording mode without persisting a settings change."""
+
+        if mode not in {"off", "motion", "continuous"}:
+            return
+        with self._lock:
+            current = self._settings.mode
+            if current == mode:
+                return
+            self._settings = self._settings.model_copy(update={"mode": mode})
+            self._pending_restart = True
+            self._next_start_attempt = 0.0
+        LOG.info("Recording mode changed at runtime: %s -> %s", current, mode)
+
     # ---------------------------------------------------------------- frames
     def process(
         self,
@@ -978,6 +992,7 @@ class RecorderPool:
         self._lock = threading.RLock()
         self._recorders: dict[str, Recorder] = {}
         self._started = False
+        self._mode_override: Optional[str] = None
 
     def for_camera(self, camera_id: str) -> Recorder:
         """Return (and lazily create) the recorder for one camera."""
@@ -993,6 +1008,8 @@ class RecorderPool:
                     on_motion_alert=self._on_motion_alert,
                 )
                 self._recorders[camera_id] = recorder
+                if self._mode_override:
+                    recorder.set_mode(self._mode_override)
                 if self._started:
                     recorder.start()
                 LOG.info("Recorder attached to camera %s", camera_id)
@@ -1003,6 +1020,20 @@ class RecorderPool:
             self._settings = settings
             for recorder in self._recorders.values():
                 recorder.configure(settings)
+            if self._mode_override:
+                for recorder in self._recorders.values():
+                    recorder.set_mode(self._mode_override)
+
+    def set_mode(self, mode: str) -> None:
+        """Apply a runtime-only recording mode to every camera."""
+
+        if mode not in {"off", "motion", "continuous"}:
+            return
+        with self._lock:
+            self._mode_override = mode
+            for recorder in self._recorders.values():
+                recorder.set_mode(mode)
+        LOG.info("Recording pool mode set to %s", mode)
 
     def start(self) -> None:
         with self._lock:

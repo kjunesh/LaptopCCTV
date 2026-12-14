@@ -5,6 +5,33 @@ function byId(id) {
 }
 
 const EXTRA_CAMERA_IDS = ["camera3", "camera4"];
+const RECORDING_TIMER_IDS = {
+  start: "recording_timer_start",
+  end: "recording_timer_end",
+};
+
+function browserTimezone() {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch (_) {
+    return "UTC";
+  }
+}
+
+function timeToCron(value) {
+  const parts = String(value || "00:00").split(":");
+  const hour = Math.max(0, Math.min(23, Number(parts[0]) || 0));
+  const minute = Math.max(0, Math.min(59, Number(parts[1]) || 0));
+  return `${minute} ${hour} * * *`;
+}
+
+function cronToTime(expression) {
+  const parts = String(expression || "").trim().split(/\s+/);
+  if (parts.length < 2) return "";
+  const hour = Math.max(0, Math.min(23, Number(parts[1]) || 0));
+  const minute = Math.max(0, Math.min(59, Number(parts[0]) || 0));
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
 
 function pathId(path) {
   return `set_${path.replace(/[^a-zA-Z0-9]/g, "_")}`;
@@ -150,6 +177,8 @@ export async function init(ctx) {
   let loading = true;
   let dirty = false;
   let ffmpegPath = "";
+  let currentSettings = {};
+  let currentCameraStatuses = [];
 
   content.innerHTML = `
     <section class="page-head">
@@ -336,8 +365,55 @@ export async function init(ctx) {
               ${numField("recording.retention_days", "Keep recordings (days)", 1, 3650, 1, "Older files are deleted automatically.")}
               ${numField("recording.event_retention_days", "Keep events (days)", 1, 3650, 1, "Older motion events and snapshots are purged.")}
               ${numField("recording.max_storage_gb", "Storage cap (GB)", 0.5, 10000, 0.5, "Oldest footage is removed when this limit is exceeded.", "float")}
+              ${numField("recording.bitrate_mbps", "Average bitrate per camera (Mbps)", 0.1, 50, 0.1, "Measured H.264 bitrate used for the storage estimate below.", "float")}
               ${textField("recording.directory", "Recording subdirectory", "Relative to the data directory. Leave empty for recordings/.", "recordings")}
             </div>
+            <hr class="hr-soft my-3">
+            <div class="section-head">
+              <div><h4 class="h6 mb-1"><i class="bi bi-clock-history me-2"></i>Continuous recording timer</h4>
+                <p class="small text-muted-soft mb-0">Switch to continuous recording inside a daily window, then back to the mode you choose outside it. Applies to every enabled camera.</p></div>
+            </div>
+            <div class="row g-3">
+              <div class="col-sm-6 col-xl-3">
+                <div class="form-check form-switch mt-4 pt-1">
+                  <input class="form-check-input" id="recordingScheduleEnabled" type="checkbox" role="switch">
+                  <label class="form-check-label" for="recordingScheduleEnabled">Enable timer</label>
+                </div>
+                <div class="form-text">Turns the daily window on or off.</div>
+              </div>
+              <div class="col-sm-6 col-xl-3">
+                <label class="form-label" for="recordingStart">Continuous from</label>
+                <input class="form-control" id="recordingStart" type="time" value="18:00">
+              </div>
+              <div class="col-sm-6 col-xl-3">
+                <label class="form-label" for="recordingEnd">Continuous until</label>
+                <input class="form-control" id="recordingEnd" type="time" value="06:00">
+                <div class="form-text">An end time before the start runs past midnight.</div>
+              </div>
+              <div class="col-sm-6 col-xl-3">
+                <label class="form-label" for="recordingOutsideMode">Outside the window</label>
+                <select class="form-select" id="recordingOutsideMode">
+                  <option value="motion">Motion detection</option>
+                  <option value="off">No video files</option>
+                  <option value="continuous">Continuous</option>
+                </select>
+              </div>
+              <div class="col-sm-6 col-xl-3">
+                <label class="form-label" for="recordingTimezone">Timezone (IANA)</label>
+                <input class="form-control" id="recordingTimezone" type="text" placeholder="Asia/Kolkata" spellcheck="false">
+                <div class="form-text">Leave blank to use this browser's timezone.</div>
+              </div>
+              <div class="col-sm-6 col-xl-3 d-flex align-items-end">
+                <button class="btn btn-primary" type="button" id="recordingScheduleSave"><i class="bi bi-clock me-2"></i>Save timer</button>
+              </div>
+              <div class="col-12"><div id="recordingScheduleStatus" class="form-text"></div></div>
+            </div>
+            <hr class="hr-soft my-3">
+            <div class="section-head">
+              <div><h4 class="h6 mb-1"><i class="bi bi-hdd me-2"></i>Storage estimate</h4>
+                <p class="small text-muted-soft mb-0">Based on average bitrate, enabled cameras and the hours actually recorded.</p></div>
+            </div>
+            <div class="readonly-grid" id="storageEstimateGrid"></div>
             <div class="hint-box mt-3"><i class="bi bi-info-circle"></i><span>Recordings are stored under the data directory only. The installer configures a writable ProgramData location so the Windows service can record without a signed-in user.</span></div>
           </div>
 
@@ -900,6 +976,109 @@ export async function init(ctx) {
     });
   }
 
+  function renderStorageEstimate() {
+    const grid = byId("storageEstimateGrid");
+    if (!grid) return;
+    const recording = currentSettings.recording || {};
+    const bitrate = Math.max(0.1, Number(recording.bitrate_mbps) || 2);
+    const cameras = currentCameraStatuses.length
+      ? currentCameraStatuses.filter((camera) => camera.enabled !== false).length
+      : Object.values(currentSettings.cameras || {}).filter((camera) => camera.enabled).length;
+    const start = byId("recordingStart")?.value || "18:00";
+    const end = byId("recordingEnd")?.value || "06:00";
+    const enabled = Boolean(byId("recordingScheduleEnabled")?.checked);
+    let hours = 24;
+    if (enabled) {
+      const minutes = (value) => {
+        const parts = String(value).split(":");
+        return (Number(parts[0]) || 0) * 60 + (Number(parts[1]) || 0);
+      };
+      const from = minutes(start);
+      const to = minutes(end);
+      hours = to > from ? (to - from) / 60 : to < from ? (1440 - from + to) / 60 : 24;
+    }
+    const gbPerDay = bitrate * 10.8 * (hours / 24) * Math.max(1, cameras);
+    const cap = Number(recording.max_storage_gb) || 50;
+    const retention = Number(recording.retention_days) || 14;
+    const needed = gbPerDay * retention;
+    const days = gbPerDay > 0 ? cap / gbPerDay : 0;
+    const state = needed > cap
+      ? `<span class="badge-soft warning">Cap reached in ${days.toFixed(1)} days</span>`
+      : `<span class="badge-soft ok">Fits within cap (${days.toFixed(1)} days)</span>`;
+    grid.innerHTML = [
+      readonlyItem("Enabled cameras", ctx.esc(cameras)),
+      readonlyItem("Continuous hours/day", `${hours.toFixed(1)} h`),
+      readonlyItem("Estimated GB/day", gbPerDay.toFixed(1)),
+      readonlyItem("Needed for retention", `${needed.toFixed(1)} GB for ${retention} days`),
+      readonlyItem("Within storage cap", state),
+    ].join("");
+  }
+
+  function loadRecordingTimer() {
+    const schedules = currentSettings.schedules || {};
+    const start = schedules[RECORDING_TIMER_IDS.start];
+    const end = schedules[RECORDING_TIMER_IDS.end];
+    const startEl = byId("recordingStart");
+    const endEl = byId("recordingEnd");
+    const enabledEl = byId("recordingScheduleEnabled");
+    const outsideEl = byId("recordingOutsideMode");
+    const tzEl = byId("recordingTimezone");
+    if (startEl) startEl.value = start ? cronToTime(start.cron_expression) : "18:00";
+    if (endEl) endEl.value = end ? cronToTime(end.cron_expression) : "06:00";
+    if (enabledEl) enabledEl.checked = Boolean(start?.enabled || end?.enabled);
+    if (outsideEl) outsideEl.value = end?.config?.mode || "motion";
+    if (tzEl) tzEl.value = start?.timezone || browserTimezone();
+    renderStorageEstimate();
+  }
+
+  async function saveRecordingTimer() {
+    const button = byId("recordingScheduleSave");
+    const statusBox = byId("recordingScheduleStatus");
+    const enabled = Boolean(byId("recordingScheduleEnabled")?.checked);
+    const timezone = (byId("recordingTimezone")?.value || "").trim() || browserTimezone();
+    const startValue = byId("recordingStart")?.value || "18:00";
+    const endValue = byId("recordingEnd")?.value || "06:00";
+    const outside = byId("recordingOutsideMode")?.value || "motion";
+    const definitions = [
+      { id: RECORDING_TIMER_IDS.start, name: "Continuous recording - start", cron: timeToCron(startValue), mode: "continuous" },
+      { id: RECORDING_TIMER_IDS.end, name: "Continuous recording - end", cron: timeToCron(endValue), mode: outside },
+    ];
+    ctx.setBusy(button, true, "Saving…");
+    if (statusBox) statusBox.textContent = "";
+    try {
+      for (const def of definitions) {
+        await ctx.api("/api/v3/schedules", {
+          method: "POST",
+          body: {
+            id: def.id,
+            name: def.name,
+            type: "recording_mode",
+            camera_ids: [],
+            cron_expression: def.cron,
+            config: { mode: def.mode },
+            timezone,
+            enabled: true,
+          },
+        });
+      }
+      for (const def of definitions) {
+        await ctx.api(`/api/v3/schedules/${def.id}/enable?enabled=${enabled}`, { method: "POST" });
+      }
+      if (statusBox) {
+        statusBox.textContent = enabled
+          ? `Timer saved: continuous ${startValue}-${endValue} (${timezone}), then ${outside}.`
+          : "Timer saved but disabled.";
+      }
+      ctx.toast("Recording timer saved.", "success");
+      renderStorageEstimate();
+    } catch (error) {
+      if (statusBox) statusBox.textContent = error.message;
+      ctx.toast(error.message, "danger");
+    } finally {
+      ctx.setBusy(button, false);
+    }
+  }
+
   async function load() {
     loading = true;
     errorBox.textContent = "";
@@ -907,10 +1086,12 @@ export async function init(ctx) {
       const data = await ctx.api("/api/settings");
       mask = data.mask || mask;
       secretStatus = data.secret_status || {};
+      currentSettings = data.settings || {};
       ffmpegPath = data.status?.ffmpeg || "";
       setValues(data.settings || {});
       renderAudioDevices(data.status?.audio_devices, data.settings?.audio?.device);
       const cameras = Array.isArray(data.status?.cameras) ? data.status.cameras : [];
+      currentCameraStatuses = cameras;
       const primaryStatus =
         cameras.find((camera) => camera.camera_id === "primary") || data.status?.camera || {};
       const secondaryStatus =
@@ -941,6 +1122,7 @@ export async function init(ctx) {
       populatePresets("secondaryCameraPreset", data.options?.resolutions);
       syncPreset("cameraPreset", data.settings?.camera || {});
       syncPreset("secondaryCameraPreset", data.settings?.secondary_camera || {});
+      loadRecordingTimer();
       markDirty(false);
       loadNetwork(false);
       showSection((location.hash || "#camera").slice(1), false);
@@ -955,6 +1137,10 @@ export async function init(ctx) {
   form.addEventListener("input", (event) => {
     if (loading) return;
     const target = event.target;
+    if (/^recording(Schedule|Start|End|Outside|Timezone)/.test(target.id || "")) {
+      renderStorageEstimate();
+      return;
+    }
     if (target.matches("[data-secret='1']")) {
       if (target.value === mask) {
         target.dataset.clear = "0";
@@ -966,12 +1152,18 @@ export async function init(ctx) {
       updateSecretBadge(target);
     }
     if (target.type === "range") updateRangeValue(target);
+    if ((target.dataset.setting || "").startsWith("recording.")) renderStorageEstimate();
     markDirty(true);
   });
 
   form.addEventListener("change", (event) => {
     if (loading) return;
+    if (/^recording(Schedule|Start|End|Outside|Timezone)/.test(event.target.id || "")) {
+      renderStorageEstimate();
+      return;
+    }
     if (event.target.matches("[data-setting]")) markDirty(true);
+    if ((event.target.dataset.setting || "").startsWith("recording.")) renderStorageEstimate();
     if (event.target.matches('[data-setting="alerts.smtp_provider"]')) {
       const presets = {
         gmail: { host: "smtp.gmail.com", port: 587, security: "starttls" },
@@ -1087,6 +1279,7 @@ export async function init(ctx) {
       restartPipeline(event.currentTarget, button.dataset.restartCamera)
     );
   });
+  byId("recordingScheduleSave").addEventListener("click", () => saveRecordingTimer());
 
   document.querySelectorAll("[data-test-alert]").forEach((button) => {
     button.addEventListener("click", async () => {
