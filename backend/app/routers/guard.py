@@ -118,6 +118,7 @@ def guard_external_alert(
         "camera_name": str(payload.get("camera_name") or "Lycan Guard"),
         "occurred_at": payload.get("occurred_at"),
         "snapshot_path": payload.get("snapshot_path"),
+        "snapshot_base64": payload.get("snapshot_base64"),
         "event_id": None,
     }
     services.alerts.handle_motion(data)
