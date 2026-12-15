@@ -139,6 +139,34 @@ export async function init(ctx) {
 
         <div class="card border-0 shadow-sm mb-3">
           <div class="card-header bg-transparent border-0 pb-0">
+            <h6 class="mb-0"><i class="bi bi-person-badge me-2"></i>Onboard from camera</h6>
+          </div>
+          <div class="card-body pt-2">
+            <div class="small text-secondary mb-2">Teach the guard each husky from its live camera frame.</div>
+            <div class="input-group input-group-sm mb-2">
+              <select class="form-select" id="enrollDog" style="max-width: 9rem">
+                <option value="husky_1">Husky 1</option>
+                <option value="husky_2">Husky 2</option>
+              </select>
+              <select class="form-select" id="enrollCamera" style="max-width: 9rem">
+                <option value="primary">Primary</option>
+                <option value="secondary">Secondary</option>
+              </select>
+              <button class="btn btn-outline-primary" id="enrollBtn" type="button" ${isAdmin ? "" : "disabled"}>Enroll</button>
+            </div>
+            <div class="input-group input-group-sm">
+              <select class="form-select" id="identifyCamera" style="max-width: 9rem">
+                <option value="primary">Primary</option>
+                <option value="secondary">Secondary</option>
+              </select>
+              <button class="btn btn-outline-info" id="identifyBtn" type="button">Identify</button>
+            </div>
+            <div class="small mt-2" id="identifyResult">Not checked yet.</div>
+          </div>
+        </div>
+
+        <div class="card border-0 shadow-sm mb-3">
+          <div class="card-header bg-transparent border-0 pb-0">
             <h6 class="mb-0"><i class="bi bi-bell me-2"></i>Latest alerts</h6>
           </div>
           <div class="card-body pt-2">
@@ -247,6 +275,35 @@ export async function init(ctx) {
       },
     });
     byId("triggerMessage").value = "";
+  });
+  byId("enrollBtn")?.addEventListener("click", async () => {
+    const dog = byId("enrollDog").value;
+    const camera = byId("enrollCamera").value;
+    try {
+      const result = await ctx.api("/api/guard/enroll", {
+        method: "POST",
+        body: { dog, camera },
+      });
+      ctx.toast(`${dog} enrolled from ${camera}`, "success", "Guard onboarding");
+      byId("identifyResult").textContent = `${dog} reference saved (${result.bytes} bytes).`;
+      await refresh();
+    } catch (error) {
+      ctx.toast(error.message, "error", "Enroll failed");
+    }
+  });
+  byId("identifyBtn")?.addEventListener("click", async () => {
+    const camera = byId("identifyCamera").value;
+    try {
+      const result = await ctx.api("/api/guard/identify", {
+        method: "POST",
+        body: { camera },
+      });
+      byId("identifyResult").textContent = result.dog
+        ? `${result.dog} detected (similarity ${Number(result.score).toFixed(2)})`
+        : `No enrolled husky matched in ${camera}.`;
+    } catch (error) {
+      byId("identifyResult").textContent = `Identify failed: ${error.message}`;
+    }
   });
   byId("guardReport")?.addEventListener("click", async () => {
     try {

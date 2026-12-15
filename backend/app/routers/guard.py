@@ -63,6 +63,21 @@ def guard_chat(payload: dict[str, Any], _user: Any = Depends(get_current_user)) 
     return _request("/chat", payload, timeout=180)
 
 
+@router.post("/api/guard/enroll")
+def guard_enroll(
+    payload: dict[str, Any],
+    _admin: Any = Depends(require_admin_csrf),
+) -> Any:
+    """Teach the guard a husky from the selected camera's live frame."""
+    return _request("/enroll", payload, timeout=60)
+
+
+@router.post("/api/guard/identify")
+def guard_identify(payload: dict[str, Any], _user: Any = Depends(get_current_user)) -> Any:
+    """Ask the guard which enrolled husky is in the selected camera's frame."""
+    return _request("/identify", payload, timeout=60)
+
+
 @router.post("/api/guard/alert")
 def guard_external_alert(
     request: Request,
