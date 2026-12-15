@@ -82,7 +82,9 @@ function renderSystem(system) {
     ["CPU", s.cpu_percent ? Number(s.cpu_percent).toFixed(0) + "%" : "\u2014"],
     ["Memory available", s.mem_available_human || "\u2014"],
     ["Disk free", s.disk_free_human || "\u2014"],
-    ["CCTV process", s.process_cpu_percent ? Number(s.process_cpu_percent).toFixed(0) + "% CPU \u00b7 " + (s.process_rss_human || "") : "\u2014"],
+    ["CCTV process", s.process_cpu_percent
+      ? `${Number(s.process_cpu_normalized || s.process_cpu_percent).toFixed(0)}% of ${s.cpu_count || 1} cores \u00b7 ${s.process_rss_human || ""}`
+      : "\u2014"],
     ["Recording", (s.recording_mode || "\u2014") + (s.recording_active ? " \u00b7 active" : "")],
     ["Alert channels", s.alerts_enabled
       ? `${s.alerts_sent || 0} sent / ${s.alerts_failed || 0} failed`
