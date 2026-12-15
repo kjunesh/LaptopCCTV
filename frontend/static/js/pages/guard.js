@@ -1,4 +1,5 @@
-/* Lycan Guard tab: status, controls, husky watch, scripted triggers and chat.
+/* Lycan Guard tab: status, controls, tracked subjects, triggers and chat.
+   Names, cameras and descriptions are instance config, never baked into code.
    Full logs live in the main Logs page (lycan-guard.log), not here. */
 
 function byId(id) {
@@ -34,18 +35,44 @@ function setGuardBadge(el, tone, text) {
 
 let ctxGlobal = null;
 let guardDogs = [];
+let guardCameras = [];
 
 function populateDogSelects(dogs) {
   guardDogs = dogs || [];
-  for (const id of ["triggerDog", "enrollDog"]) {
+  for (const id of ["triggerDog", "enrollDog", "cfgDog"]) {
     const select = byId(id);
     if (!select) continue;
     const previous = select.value;
     select.innerHTML = guardDogs.length
-      ? guardDogs.map((dog) => `<option value="${ctxGlobal.esc(dog.id)}">${ctxGlobal.esc(dog.name || dog.id)} — ${ctxGlobal.esc(dog.color || "husky")}</option>`).join("")
-      : '<option value="husky_1">Husky 1</option><option value="husky_2">Husky 2</option>';
+      ? guardDogs.map((dog) => `<option value="${ctxGlobal.esc(dog.id)}">${ctxGlobal.esc(dog.name || dog.id)}${dog.color ? ` — ${ctxGlobal.esc(dog.color)}` : ""}</option>`).join("")
+      : '<option value="">No subjects configured</option>';
     if (guardDogs.some((dog) => dog.id === previous)) select.value = previous;
   }
+  fillSubjectForm();
+}
+
+function populateCameraSelects(data) {
+  const cameras = ((data.camera_status && data.camera_status.cameras) || []).filter((cam) => cam.enabled !== false);
+  for (const id of ["enrollCamera", "identifyCamera", "guardChatCamera"]) {
+    const select = byId(id);
+    if (!select) continue;
+    const previous = select.value;
+    const keepEmpty = id === "guardChatCamera";
+    const subject = id === "guardChatCamera" ? (data.cameras || [])[0] : undefined;
+    select.innerHTML = (keepEmpty ? '<option value="">No frame</option>' : "") + cameras.map((cam) =>
+      `<option value="${ctxGlobal.esc(cam.id)}">${ctxGlobal.esc(cam.name || cam.id)}</option>`).join("");
+    if (cameras.some((cam) => cam.id === previous) || (keepEmpty && !previous)) {
+      select.value = previous || (subject && cameras.some((cam) => cam.id === subject) ? subject : "");
+    }
+  }
+}
+
+function fillSubjectForm() {
+  const dog = guardDogs.find((d) => d.id === byId("cfgDog")?.value);
+  byId("cfgName").value = dog?.name || "";
+  byId("cfgCamera").value = dog?.camera || "";
+  byId("cfgColor").value = dog?.color || "";
+  byId("cfgDescription").value = dog?.description || "";
 }
 
 export async function init(ctx) {
@@ -57,7 +84,7 @@ export async function init(ctx) {
     <section class="page-head">
       <div>
         <h2><i class="bi bi-shield-check me-2"></i>Lycan Guard</h2>
-        <p>Always-on watchdog for the two huskies - movement, howls and scripted triggers.</p>
+        <p>Always-on watchdog for this instance's tracked subjects - movement, howls and scripted triggers.</p>
       </div>
       <div class="head-actions">
         <button class="btn btn-ghost btn-sm" id="guardRefresh"><i class="bi bi-arrow-clockwise me-2"></i>Refresh</button>
@@ -84,11 +111,10 @@ export async function init(ctx) {
               <button class="btn btn-outline-info btn-sm" data-cmd="speak"><i class="bi bi-soundwave me-1"></i>Speak last alert</button>
             </div>
             <hr class="my-3">
-            <label class="form-label small mb-1">Script a dog trigger</label>
+            <label class="form-label small mb-1">Script a trigger</label>
             <div class="input-group input-group-sm">
               <select class="form-select" id="triggerDog" style="max-width: 11rem">
-                <option value="husky_1">Husky 1</option>
-                <option value="husky_2">Husky 2</option>
+                <option value="">No subjects configured</option>
               </select>
               <input type="text" class="form-control" id="triggerMessage" placeholder="e.g. at the front door">
               <button class="btn btn-primary" id="triggerSend">Add event</button>
@@ -103,7 +129,7 @@ export async function init(ctx) {
             <h6 class="mb-0"><i class="bi bi-chat-dots me-2"></i>Ask Lycan</h6>
           </div>
           <div class="card-body pt-2">
-            <div class="small bg-body-tertiary rounded p-3 mb-3" id="guardChatLog" style="min-height: 5rem; white-space: pre-wrap">Sir, I am watching the two huskies.</div>
+            <div class="small bg-body-tertiary rounded p-3 mb-3" id="guardChatLog" style="min-height: 5rem; white-space: pre-wrap">Sir, I am watching the configured subjects.</div>
             <div class="input-group input-group-sm mb-3">
               <input type="text" class="form-control" id="guardChatInput" placeholder="Ask about guard status...">
               <button class="btn btn-primary" id="guardChatSend">Send</button>
@@ -112,8 +138,6 @@ export async function init(ctx) {
             <div class="input-group input-group-sm">
               <select class="form-select" id="guardChatCamera" style="max-width: 11rem">
                 <option value="">No frame</option>
-                <option value="primary">Primary</option>
-                <option value="secondary">Secondary</option>
               </select>
               <input type="text" class="form-control" id="guardVisionQuestion" placeholder="What is happening in this frame?">
               <button class="btn btn-outline-primary" id="guardVisionSend">Ask</button>
@@ -140,12 +164,12 @@ export async function init(ctx) {
 
         <div class="card border-0 shadow-sm mb-3">
           <div class="card-header bg-transparent border-0 pb-0 d-flex justify-content-between align-items-center">
-            <h6 class="mb-0"><i class="bi bi-paw me-2"></i>Husky watch</h6>
+            <h6 class="mb-0"><i class="bi bi-paw me-2"></i>Watch list</h6>
             <span class="badge-soft muted" id="guardDogCount">0 tracked</span>
           </div>
           <div class="table-responsive">
             <table class="table table-sm align-middle mb-0">
-              <thead><tr><th>Dog</th><th>Colour</th><th>Camera</th><th>State</th><th>Last seen</th></tr></thead>
+              <thead><tr><th>Subject</th><th>Appearance</th><th>Camera</th><th>State</th><th>Last seen</th></tr></thead>
               <tbody id="guardDogRows"></tbody>
             </table>
           </div>
@@ -153,29 +177,47 @@ export async function init(ctx) {
 
         <div class="card border-0 shadow-sm mb-3">
           <div class="card-header bg-transparent border-0 pb-0">
-            <h6 class="mb-0"><i class="bi bi-person-badge me-2"></i>Onboard from camera</h6>
+            <h6 class="mb-0"><i class="bi bi-person-badge me-2"></i>Train from camera</h6>
           </div>
           <div class="card-body pt-2">
-            <div class="small text-secondary mb-2">Teach the guard each husky from its live camera frame. The local model also learns the coat difference: dark patches mean Rudra Anubis, an all-white coat means Mack Rudra Anubis.</div>
+            <div class="small text-secondary mb-2">Teach the guard each subject from its live camera frame. Names and visual traits come from this instance's configuration.</div>
             <div class="input-group input-group-sm mb-2">
               <select class="form-select" id="enrollDog" style="max-width: 9rem">
-                <option value="husky_1">Husky 1</option>
-                <option value="husky_2">Husky 2</option>
+                <option value="">No subjects configured</option>
               </select>
-              <select class="form-select" id="enrollCamera" style="max-width: 9rem">
-                <option value="primary">Primary</option>
-                <option value="secondary">Secondary</option>
-              </select>
-              <button class="btn btn-outline-primary" id="enrollBtn" type="button" ${isAdmin ? "" : "disabled"}>Enroll</button>
+              <select class="form-select" id="enrollCamera" style="max-width: 9rem"></select>
+              <button class="btn btn-outline-primary" id="enrollBtn" type="button" ${isAdmin ? "" : "disabled"}>Train</button>
             </div>
             <div class="input-group input-group-sm">
-              <select class="form-select" id="identifyCamera" style="max-width: 9rem">
-                <option value="primary">Primary</option>
-                <option value="secondary">Secondary</option>
-              </select>
+              <select class="form-select" id="identifyCamera" style="max-width: 9rem"></select>
               <button class="btn btn-outline-info" id="identifyBtn" type="button">Identify</button>
             </div>
             <div class="small mt-2" id="identifyResult">Not checked yet.</div>
+          </div>
+        </div>
+
+        <div class="card border-0 shadow-sm mb-3">
+          <div class="card-header bg-transparent border-0 pb-0">
+            <h6 class="mb-0"><i class="bi bi-pencil-square me-2"></i>Instance configuration</h6>
+          </div>
+          <div class="card-body pt-2 small">
+            <label class="form-label mb-1">Watched cameras (comma separated)</label>
+            <div class="input-group input-group-sm mb-3">
+              <input type="text" class="form-control" id="cfgCameras" placeholder="primary, secondary">
+              <button class="btn btn-outline-secondary" id="cfgCamerasSave" type="button" ${isAdmin ? "" : "disabled"}>Save cameras</button>
+            </div>
+            <label class="form-label mb-1">Tracked subject</label>
+            <div class="input-group input-group-sm mb-2">
+              <select class="form-select" id="cfgDog" style="max-width: 9rem">
+                <option value="">No subjects configured</option>
+              </select>
+              <input type="text" class="form-control" id="cfgName" placeholder="Display name">
+              <input type="text" class="form-control" id="cfgCamera" placeholder="Camera id" style="max-width: 8rem">
+            </div>
+            <input type="text" class="form-control form-control-sm mb-2" id="cfgColor" placeholder="Appearance, e.g. pure white">
+            <input type="text" class="form-control form-control-sm mb-2" id="cfgDescription" placeholder="Distinguishing description">
+            <button class="btn btn-outline-primary btn-sm" id="cfgDogSave" type="button" ${isAdmin ? "" : "disabled"}>Save subject</button>
+            <div class="form-text">Changes are written to the guard's trigger JSON and picked up on the next poll.</div>
           </div>
         </div>
 
@@ -205,12 +247,17 @@ export async function init(ctx) {
       metric("Cameras", (data.cameras || []).length),
       metric("Howl labels", ctx.esc(data.howl_labels || "off")),
       ...(data.dogs || []).map((dog) =>
-        metric(dog.name || dog.id || "Dog", dogStateBadge(dog.state), "")
+        metric(dog.name || dog.id || "Subject", dogStateBadge(dog.state), "")
       ),
     ].join("");
 
     const dogs = data.dogs || [];
+    guardCameras = data.cameras || [];
     populateDogSelects(dogs);
+    populateCameraSelects(data);
+    if (byId("cfgCameras") && document.activeElement !== byId("cfgCameras")) {
+      byId("cfgCameras").value = (data.cameras || []).join(", ");
+    }
     byId("guardDogCount").textContent = `${dogs.length} tracked`;
     byId("guardDogRows").innerHTML = dogs.length
       ? dogs.map((dog) => `<tr>
@@ -220,7 +267,7 @@ export async function init(ctx) {
           <td>${dogStateBadge(dog.state)}</td>
           <td>${dog.last_seen ? ctx.esc(ctx.timeAgo(dog.last_seen)) : "never"}</td>
         </tr>`).join("")
-      : '<tr><td colspan="5" class="text-secondary">No dogs configured.</td></tr>';
+      : '<tr><td colspan="5" class="text-secondary">No subjects configured.</td></tr>';
 
     const cams = (data.camera_status && data.camera_status.cameras) || [];
     byId("guardCameraRows").innerHTML = cams.length
@@ -232,9 +279,10 @@ export async function init(ctx) {
         </tr>`).join("")
       : '<tr><td colspan="4" class="text-secondary">Camera status unavailable.</td></tr>';
     const cs = data.camera_status || {};
-    const primary = cams.find((cam) => cam.id === "primary") || {};
-    const badgeState = primary.enabled === false ? "Disabled" : primary.online ? "Online" : "Offline";
-    setGuardBadge(byId("guardCameraBadge"), primary.online ? "ok" : "muted", badgeState);
+    const watched = (data.cameras || [])[0];
+    const lead = cams.find((cam) => cam.id === watched) || cams.find((cam) => cam.enabled !== false) || {};
+    const badgeState = lead.enabled === false ? "Disabled" : lead.online ? "Online" : "Offline";
+    setGuardBadge(byId("guardCameraBadge"), lead.online ? "ok" : "muted", badgeState);
     byId("guardCameraFooter").textContent =
       `Microphone: ${cs.audio_device || "—"}${cs.audio_live ? " (Live)" : ""} · ` +
       `Recording: ${cs.recording_active ? "Active" : (cs.recording_mode || "off") === "off" ? "Disabled" : "Standby"}`;
@@ -286,7 +334,7 @@ export async function init(ctx) {
         id: `ui-${Date.now()}`,
         type: "dog_seen",
         dog,
-        camera: (guardDogs.find((d) => d.id === dog) || {}).camera || (dog === "husky_1" ? "primary" : "secondary"),
+        camera: (guardDogs.find((d) => d.id === dog) || {}).camera || guardCameras[0] || "",
         message,
       },
     });
@@ -300,7 +348,7 @@ export async function init(ctx) {
         method: "POST",
         body: { dog, camera },
       });
-      ctx.toast(`${dog} enrolled from ${camera}`, "success", "Guard onboarding");
+      ctx.toast(`${dog} trained from ${camera}`, "success", "Guard training");
       byId("identifyResult").textContent = `${dog} reference saved (${result.bytes} bytes).`;
       await refresh();
     } catch (error) {
@@ -314,11 +362,43 @@ export async function init(ctx) {
         method: "POST",
         body: { camera },
       });
-      byId("identifyResult").textContent = result.dog
-        ? `${result.name || result.dog}${result.color ? ` (the ${result.color} husky)` : ""} detected (similarity ${Number(result.score).toFixed(2)})`
-        : `No enrolled husky matched in ${camera}.`;
+      const match = result.subject || result.dog;
+      byId("identifyResult").textContent = match
+        ? `${result.name || match}${result.color ? ` (${result.color})` : ""} detected (similarity ${Number(result.score).toFixed(2)})`
+        : `No enrolled subject matched in ${camera}.`;
     } catch (error) {
       byId("identifyResult").textContent = `Identify failed: ${error.message}`;
+    }
+  });
+  byId("cfgDog")?.addEventListener("change", fillSubjectForm);
+  byId("cfgDogSave")?.addEventListener("click", async () => {
+    const subject = byId("cfgDog").value;
+    if (!subject) { ctx.toast("No subject selected", "error", "Configuration"); return; }
+    try {
+      await ctx.api("/api/guard/subject", {
+        method: "POST",
+        body: {
+          subject,
+          name: byId("cfgName").value.trim(),
+          camera: byId("cfgCamera").value.trim(),
+          color: byId("cfgColor").value.trim(),
+          description: byId("cfgDescription").value.trim(),
+        },
+      });
+      ctx.toast(`${subject} saved`, "success", "Configuration");
+      await refresh();
+    } catch (error) {
+      ctx.toast(error.message, "error", "Configuration");
+    }
+  });
+  byId("cfgCamerasSave")?.addEventListener("click", async () => {
+    const cameras = byId("cfgCameras").value.split(",").map((c) => c.trim()).filter(Boolean);
+    try {
+      await ctx.api("/api/guard/cameras", { method: "POST", body: { cameras } });
+      ctx.toast("Watched cameras saved", "success", "Configuration");
+      await refresh();
+    } catch (error) {
+      ctx.toast(error.message, "error", "Configuration");
     }
   });
   byId("guardReport")?.addEventListener("click", async () => {
