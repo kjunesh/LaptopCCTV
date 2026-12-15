@@ -4,7 +4,7 @@
 
 :root {
   --sidebar-width: 264px;
-  --topbar-height: 72px;
+  --topbar-height: 64px;
   --radius-sm: 10px;
   --radius: 16px;
   --radius-lg: 22px;
@@ -587,9 +587,23 @@ body.menu-open #sidebarOpen i { transform: rotate(90deg); }
   background: linear-gradient(180deg, var(--surface-glass), rgba(2, 4, 10, 0));
   backdrop-filter: blur(18px);
 }
-.topbar-title { display: flex; align-items: center; gap: 0.6rem; min-width: 0; }
-.topbar-mark { height: 30px; width: auto; object-fit: contain; opacity: 0.95; flex: 0 0 auto; }
-.topbar-heading { min-width: 0; }
+.topbar-title { position: relative; display: flex; align-items: center; gap: 0.6rem; min-width: 0; z-index: 1; }
+/* Oversized, low-opacity logo that bleeds out of the header like a watermark. */
+.topbar-mark {
+  position: absolute;
+  left: -0.45rem;
+  top: -26px;
+  height: 122px;
+  width: auto;
+  object-fit: contain;
+  opacity: 0.13;
+  pointer-events: none;
+  z-index: 0;
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 28%, #000 68%, transparent);
+  mask-image: linear-gradient(180deg, transparent, #000 28%, #000 68%, transparent);
+  filter: saturate(1.3);
+}
+.topbar-heading { position: relative; z-index: 1; min-width: 0; padding-left: 0.4rem; }
 .topbar-eyebrow {
   display: block;
   font-size: 0.62rem;
