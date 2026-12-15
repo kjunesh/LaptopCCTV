@@ -73,8 +73,8 @@ export async function init(ctx) {
             <label class="form-label small mb-1">Script a dog trigger</label>
             <div class="input-group input-group-sm">
               <select class="form-select" id="triggerDog" style="max-width: 11rem">
-                <option value="husky_1">Husky 1</option>
-                <option value="husky_2">Husky 2</option>
+                <option value="husky_1">Husky 1 — pure white</option>
+                <option value="husky_2">Husky 2 — black &amp; white</option>
               </select>
               <input type="text" class="form-control" id="triggerMessage" placeholder="e.g. at the front door">
               <button class="btn btn-primary" id="triggerSend">Add event</button>
@@ -131,7 +131,7 @@ export async function init(ctx) {
           </div>
           <div class="table-responsive">
             <table class="table table-sm align-middle mb-0">
-              <thead><tr><th>Dog</th><th>Camera</th><th>State</th><th>Last seen</th></tr></thead>
+              <thead><tr><th>Dog</th><th>Colour</th><th>Camera</th><th>State</th><th>Last seen</th></tr></thead>
               <tbody id="guardDogRows"></tbody>
             </table>
           </div>
@@ -142,11 +142,11 @@ export async function init(ctx) {
             <h6 class="mb-0"><i class="bi bi-person-badge me-2"></i>Onboard from camera</h6>
           </div>
           <div class="card-body pt-2">
-            <div class="small text-secondary mb-2">Teach the guard each husky from its live camera frame.</div>
+            <div class="small text-secondary mb-2">Teach the guard each husky from its live camera frame. Husky 1 is the pure white husky; Husky 2 is the black and white husky.</div>
             <div class="input-group input-group-sm mb-2">
               <select class="form-select" id="enrollDog" style="max-width: 9rem">
-                <option value="husky_1">Husky 1</option>
-                <option value="husky_2">Husky 2</option>
+                <option value="husky_1">Husky 1 — pure white</option>
+                <option value="husky_2">Husky 2 — black &amp; white</option>
               </select>
               <select class="form-select" id="enrollCamera" style="max-width: 9rem">
                 <option value="primary">Primary</option>
@@ -200,11 +200,12 @@ export async function init(ctx) {
     byId("guardDogRows").innerHTML = dogs.length
       ? dogs.map((dog) => `<tr>
           <td>${ctx.esc(dog.name || dog.id)}</td>
+          <td>${ctx.esc(dog.color || "-")}</td>
           <td>${ctx.esc(dog.camera || "-")}</td>
           <td>${dogStateBadge(dog.state)}</td>
           <td>${dog.last_seen ? ctx.esc(ctx.timeAgo(dog.last_seen)) : "never"}</td>
         </tr>`).join("")
-      : '<tr><td colspan="4" class="text-secondary">No dogs configured.</td></tr>';
+      : '<tr><td colspan="5" class="text-secondary">No dogs configured.</td></tr>';
 
     const cams = (data.camera_status && data.camera_status.cameras) || [];
     byId("guardCameraRows").innerHTML = cams.length
@@ -299,7 +300,7 @@ export async function init(ctx) {
         body: { camera },
       });
       byId("identifyResult").textContent = result.dog
-        ? `${result.dog} detected (similarity ${Number(result.score).toFixed(2)})`
+        ? `${result.name || result.dog}${result.color ? ` (the ${result.color} husky)` : ""} detected (similarity ${Number(result.score).toFixed(2)})`
         : `No enrolled husky matched in ${camera}.`;
     } catch (error) {
       byId("identifyResult").textContent = `Identify failed: ${error.message}`;
