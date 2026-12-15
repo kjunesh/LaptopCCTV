@@ -458,19 +458,10 @@ h1, h2, h3 { letter-spacing: 0.01em; }
 .page-head {
   position: relative;
   padding-bottom: 0.85rem;
-  border-bottom: 1px solid var(--border-soft);
+  border-bottom: 0;
 }
 
-.page-head::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  bottom: -1px;
-  width: 140px;
-  height: 1px;
-  background: linear-gradient(90deg, var(--accent), transparent);
-  box-shadow: 0 0 12px rgba(var(--accent-rgb), 0.7);
-}
+.page-head::after { display: none; }
 
 .page-head h2 {
   text-shadow: 0 0 22px rgba(var(--accent-rgb), 0.18);
