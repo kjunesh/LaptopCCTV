@@ -21,13 +21,13 @@ router = APIRouter(tags=["guard"])
 GUARD_API = "http://127.0.0.1:8090"
 
 
-def _request(path: str, body: dict[str, Any] | None = None) -> Any:
+def _request(path: str, body: dict[str, Any] | None = None, timeout: int = 12) -> Any:
     url = GUARD_API + path
     data = json.dumps(body).encode("utf-8") if body is not None else None
     headers = {"Content-Type": "application/json"} if data else {}
     req = urllib.request.Request(url, data=data, headers=headers, method="POST" if data else "GET")
     try:
-        with urllib.request.urlopen(req, timeout=12) as response:
+        with urllib.request.urlopen(req, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
     except (urllib.error.URLError, OSError, ValueError) as exc:
         raise HTTPException(status_code=503, detail=f"Lycan guard is unreachable: {exc}") from exc
@@ -50,7 +50,7 @@ def guard_triggers(_user: Any = Depends(get_current_user)) -> Any:
 
 @router.get("/api/guard/report")
 def guard_report(_user: Any = Depends(get_current_user)) -> Any:
-    return _request("/report")
+    return _request("/report", timeout=120)
 
 
 @router.post("/api/guard/command")
@@ -60,7 +60,7 @@ def guard_command(payload: dict[str, Any], _admin: Any = Depends(require_admin_c
 
 @router.post("/api/guard/chat")
 def guard_chat(payload: dict[str, Any], _user: Any = Depends(get_current_user)) -> Any:
-    return _request("/chat", payload)
+    return _request("/chat", payload, timeout=180)
 
 
 @router.post("/api/guard/alert")
