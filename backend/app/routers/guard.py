@@ -43,6 +43,12 @@ def guard_log(tail: int = 50, _user: Any = Depends(get_current_user)) -> Any:
     return _request(f"/log?tail={max(1, min(tail, 500))}")
 
 
+@router.get("/api/guard/system")
+def guard_system(_user: Any = Depends(get_current_user)) -> Any:
+    """Latest local-computer / system health snapshot from Lycan Guard."""
+    return _request("/system", timeout=30)
+
+
 @router.get("/api/guard/triggers")
 def guard_triggers(_user: Any = Depends(get_current_user)) -> Any:
     return _request("/triggers")

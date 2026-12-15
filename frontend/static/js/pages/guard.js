@@ -68,6 +68,33 @@ function populateCameraSelects(data) {
   }
 }
 
+function renderSystem(system) {
+  const el = byId("guardSystem");
+  if (!el) return;
+  const s = (system && system.summary) || {};
+  const issues = (system && system.issues) || [];
+  if (!system || (!system.ok && !Object.keys(s).length)) {
+    el.innerHTML = '<div class="text-secondary">System checks are disabled or have not run yet.</div>';
+    return;
+  }
+  const rows = [
+    ["Host", s.hostname || "\u2014"],
+    ["CPU", s.cpu_percent ? Number(s.cpu_percent).toFixed(0) + "%" : "\u2014"],
+    ["Memory available", s.mem_available_human || "\u2014"],
+    ["Disk free", s.disk_free_human || "\u2014"],
+    ["CCTV process", s.process_cpu_percent ? Number(s.process_cpu_percent).toFixed(0) + "% CPU \u00b7 " + (s.process_rss_human || "") : "\u2014"],
+    ["Recording", (s.recording_mode || "\u2014") + (s.recording_active ? " \u00b7 active" : "")],
+    ["Alert channels", s.alerts_enabled
+      ? `${s.alerts_sent || 0} sent / ${s.alerts_failed || 0} failed`
+      : "none enabled"],
+  ];
+  el.innerHTML = rows.map(([label, value]) =>
+    `<div class="d-flex justify-content-between border-bottom py-1"><span>${ctxGlobal.esc(label)}</span><strong>${ctxGlobal.esc(String(value))}</strong></div>`
+  ).join("") + (issues.length
+    ? `<div class="mt-2 text-warning">${issues.map((i) => "• " + ctxGlobal.esc(i)).join("<br>")}</div>`
+    : '<div class="mt-2 text-success">No system issues detected.</div>');
+}
+
 function fillSubjectForm() {
   const dog = guardDogs.find((d) => d.id === byId("cfgDog")?.value);
   byId("cfgName").value = dog?.name || "";
@@ -223,6 +250,16 @@ export async function init(ctx) {
         </div>
 
         <div class="card border-0 shadow-sm mb-3">
+          <div class="card-header bg-transparent border-0 pb-0 d-flex justify-content-between align-items-center">
+            <h6 class="mb-0"><i class="bi bi-cpu me-2"></i>System health</h6>
+            <button class="btn btn-ghost btn-sm" id="systemCheckNow" type="button" ${isAdmin ? "" : "disabled"}>Check now</button>
+          </div>
+          <div class="card-body pt-2 small" id="guardSystem">
+            <div class="text-secondary">Waiting for the first system check…</div>
+          </div>
+        </div>
+
+        <div class="card border-0 shadow-sm mb-3">
           <div class="card-header bg-transparent border-0 pb-0">
             <h6 class="mb-0"><i class="bi bi-bell me-2"></i>Latest alerts</h6>
           </div>
@@ -256,6 +293,7 @@ export async function init(ctx) {
     guardCameras = data.cameras || [];
     populateDogSelects(dogs);
     populateCameraSelects(data);
+    renderSystem(data.system);
     if (byId("cfgCameras") && document.activeElement !== byId("cfgCameras")) {
       byId("cfgCameras").value = (data.cameras || []).join(", ");
     }
@@ -327,6 +365,7 @@ export async function init(ctx) {
   }
 
   byId("guardRefresh")?.addEventListener("click", refresh);
+  byId("systemCheckNow")?.addEventListener("click", () => command("check_now"));
   byId("guardCheck")?.addEventListener("click", () => command("check_now"));
   document.querySelectorAll("[data-cmd]").forEach((button) => {
     button.addEventListener("click", () => command(button.dataset.cmd));
