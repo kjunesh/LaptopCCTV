@@ -11,9 +11,10 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
-from ..security import get_current_user, require_admin_csrf
+from ..security import get_current_user, require_admin, require_admin_csrf
+from .common import get_services
 
 router = APIRouter(tags=["guard"])
 
@@ -47,6 +48,11 @@ def guard_triggers(_user: Any = Depends(get_current_user)) -> Any:
     return _request("/triggers")
 
 
+@router.get("/api/guard/report")
+def guard_report(_user: Any = Depends(get_current_user)) -> Any:
+    return _request("/report")
+
+
 @router.post("/api/guard/command")
 def guard_command(payload: dict[str, Any], _admin: Any = Depends(require_admin_csrf)) -> Any:
     return _request("/command", payload)
@@ -55,3 +61,25 @@ def guard_command(payload: dict[str, Any], _admin: Any = Depends(require_admin_c
 @router.post("/api/guard/chat")
 def guard_chat(payload: dict[str, Any], _user: Any = Depends(get_current_user)) -> Any:
     return _request("/chat", payload)
+
+
+@router.post("/api/guard/alert")
+def guard_external_alert(
+    request: Request,
+    payload: dict[str, Any],
+    _admin: Any = Depends(require_admin),
+) -> dict[str, Any]:
+    """Send a guard alert through LaptopCCTV's configured Telegram/WhatsApp/Email."""
+    message = str(payload.get("message") or "").strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="message is required")
+    services = get_services(request)
+    data = {
+        "message": message,
+        "camera_name": str(payload.get("camera_name") or "Lycan Guard"),
+        "occurred_at": payload.get("occurred_at"),
+        "snapshot_path": payload.get("snapshot_path"),
+        "event_id": None,
+    }
+    services.alerts.handle_motion(data)
+    return {"queued": True}

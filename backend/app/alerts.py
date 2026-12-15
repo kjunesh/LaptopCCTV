@@ -176,6 +176,10 @@ class AlertService:
             LOG.warning("Motion alert failures for event %s: %s", event_id, "; ".join(failures))
 
     def _message(self, payload: dict) -> str:
+        custom = str(payload.get("message") or "").strip()
+        if custom:
+            link = f"{public_base_url(self.startup)}/guard"
+            return f"{custom}\nGuard dashboard: {link}"
         camera = payload.get("camera_name") or "Camera"
         occurred = payload.get("occurred_at") or datetime.now().isoformat(timespec="seconds")
         area = payload.get("area_percent")

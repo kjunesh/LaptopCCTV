@@ -27,6 +27,7 @@ export async function init(ctx) {
       </div>
       <div class="d-flex gap-2">
         <button class="btn btn-ghost btn-sm" id="guardRefresh"><i class="bi bi-arrow-clockwise me-1"></i>Refresh</button>
+        <button class="btn btn-outline-info btn-sm" id="guardReport"><i class="bi bi-card-text me-1"></i>Report</button>
         ${isAdmin ? '<button class="btn btn-primary btn-sm" id="guardCheck"><i class="bi bi-search me-1"></i>Check now</button>' : ""}
       </div>
     </div>
@@ -67,9 +68,19 @@ export async function init(ctx) {
           </div>
           <div class="card-body pt-2">
             <div class="small text-secondary mb-2" id="guardChatLog">Sir, I am watching the two huskies.</div>
-            <div class="input-group input-group-sm">
+            <div class="input-group input-group-sm mb-2">
               <input type="text" class="form-control" id="guardChatInput" placeholder="Any movement on the front camera?">
               <button class="btn btn-primary" id="guardChatSend">Send</button>
+            </div>
+            <label class="form-label small mb-1">Attach a live camera frame (on-demand vision)</label>
+            <div class="input-group input-group-sm">
+              <select class="form-select" id="guardChatCamera" style="max-width: 11rem">
+                <option value="">No frame</option>
+                <option value="primary">Primary</option>
+                <option value="secondary">Secondary</option>
+              </select>
+              <input type="text" class="form-control" id="guardVisionQuestion" placeholder="What is happening in this frame?">
+              <button class="btn btn-outline-primary" id="guardVisionSend">Ask</button>
             </div>
           </div>
         </div>
@@ -96,6 +107,13 @@ export async function init(ctx) {
       statusCard("Howl monitor", data.howl ? ctx.esc(data.howl_labels) : "Off"),
       statusCard("Last check", ctx.esc(data.last_check || "waiting")),
       statusCard("Alerts (recent)", (data.last_alerts || []).length),
+      ...(data.dogs || []).map((dog) =>
+        statusCard(
+          dog.name || dog.id || "Dog",
+          `${ctx.esc(dog.state || "away")}${dog.last_seen ? ` · ${ctx.timeAgo(dog.last_seen)}` : ""}`,
+          dog.state === "howling" ? "text-danger" : dog.state === "active" ? "text-success" : ""
+        )
+      ),
     ].join("");
   }
 
@@ -136,6 +154,32 @@ export async function init(ctx) {
     button.addEventListener("click", () => command(button.dataset.cmd));
   });
   byId("guardLogRefresh")?.addEventListener("click", refreshLog);
+  byId("guardReport")?.addEventListener("click", async () => {
+    try {
+      const result = await ctx.api("/api/guard/report");
+      ctx.toast(result.summary || "No summary", "success", "Guard report");
+      byId("guardChatLog").textContent += `\nLycan  ▸ ${result.summary}`;
+    } catch (error) {
+      ctx.toast(error.message, "error", "Report failed");
+    }
+  });
+  byId("guardVisionSend")?.addEventListener("click", async () => {
+    const camera = byId("guardChatCamera").value;
+    const question = byId("guardVisionQuestion").value.trim();
+    if (!camera || !question) return;
+    const log = byId("guardChatLog");
+    log.textContent += `\nYou  ▸ [frame: ${camera}] ${question}`;
+    try {
+      const result = await ctx.api("/api/guard/chat", {
+        method: "POST",
+        body: { camera, message: question },
+      });
+      log.textContent += `\nLycan  ▸ ${result.reply || "(no reply)"}`;
+    } catch (error) {
+      log.textContent += `\nLycan  ▸ unavailable: ${error.message}`;
+    }
+    log.scrollTop = log.scrollHeight;
+  });
   byId("triggerSend")?.addEventListener("click", () => {
     const dog = byId("triggerDog").value;
     const message = byId("triggerMessage").value.trim();
