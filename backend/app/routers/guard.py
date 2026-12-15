@@ -119,6 +119,8 @@ def guard_external_alert(
         "occurred_at": payload.get("occurred_at"),
         "snapshot_path": payload.get("snapshot_path"),
         "snapshot_base64": payload.get("snapshot_base64"),
+        "priority": payload.get("priority"),
+        "category": payload.get("category"),
         "event_id": None,
     }
     services.alerts.handle_motion(data)

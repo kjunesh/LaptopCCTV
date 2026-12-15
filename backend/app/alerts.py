@@ -99,8 +99,15 @@ class AlertService:
             LOG.debug("Motion event %s has alerts disabled", payload.get("event_id"))
             return
         now = time.monotonic()
+        # Critical guard alerts (e.g. GuardVision dog-safety incidents) must
+        # not be suppressed by the routine-alert cooldown.
+        critical = str(payload.get("priority") or "").strip().lower() == "critical"
         with self._lock:
-            if self._last_alert and now - self._last_alert < alerts.cooldown_seconds:
+            if (
+                not critical
+                and self._last_alert
+                and now - self._last_alert < alerts.cooldown_seconds
+            ):
                 LOG.info(
                     "Motion alert suppressed by cooldown (%ss remaining)",
                     int(alerts.cooldown_seconds - (now - self._last_alert)),

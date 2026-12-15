@@ -429,3 +429,31 @@ def test_explicit_night_profile_choice_is_preserved(database: Database) -> None:
     assert profile.night_vision_enabled is False
     assert profile.night_vision_strength == 25
     assert profile.night_vision_threshold == 30
+
+
+def test_critical_alert_bypasses_cooldown() -> None:
+    import threading as _threading
+    import time as _time
+    from types import SimpleNamespace as _NS
+
+    service = AlertService.__new__(AlertService)
+    alerts = AlertSettings(
+        whatsapp_enabled=True,
+        whatsapp_webhook_url="http://127.0.0.1:5678/webhook/lycandrone-motion",
+        cooldown_seconds=300,
+    )
+    service.settings = _NS(get=lambda: _NS(alerts=alerts))  # type: ignore[attr-defined]
+    service._lock = _threading.Lock()
+    service._last_alert = _time.monotonic()
+    service._pending = set()
+    delivered: list[dict] = []
+    service._deliver = lambda payload, _alerts: delivered.append(payload)  # type: ignore[method-assign]
+
+    service.handle_motion({"message": "routine"})
+    assert delivered == []
+
+    service.handle_motion({"message": "dog collapsed", "priority": "Critical"})
+    deadline = _time.monotonic() + 2
+    while not delivered and _time.monotonic() < deadline:
+        _time.sleep(0.05)
+    assert delivered and delivered[0]["priority"] == "Critical"
