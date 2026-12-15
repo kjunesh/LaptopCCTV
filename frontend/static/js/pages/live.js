@@ -420,18 +420,17 @@ function initDragLayout() {
 
   for (const panel of panels) {
     const handle = panel.querySelector(".panel-grip");
-    panel.draggable = true;
-    panel.addEventListener("dragstart", (event) => {
-      if (!handle || !handle.contains(event.target)) {
-        event.preventDefault();
-        return;
-      }
+    if (!handle) continue;
+    // The grip is the draggable element: real dragstart fires on the element
+    // with draggable=true, not on the child that received mousedown.
+    handle.draggable = true;
+    handle.addEventListener("dragstart", (event) => {
       dragging = panel;
       panel.classList.add("is-dragging");
       event.dataTransfer.effectAllowed = "move";
       event.dataTransfer.setData("text/plain", panel.dataset.panelId);
     });
-    panel.addEventListener("dragend", () => {
+    handle.addEventListener("dragend", () => {
       panel.classList.remove("is-dragging");
       dragging = null;
       for (const zone of zones) zone.classList.remove("drag-over");
