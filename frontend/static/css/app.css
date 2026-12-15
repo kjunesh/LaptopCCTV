@@ -465,7 +465,7 @@ a { text-decoration: none; }
   background: transparent;
   flex: 0 0 auto;
 }
-.sidebar-brand .brand-mark { width: 34px; height: 34px; object-fit: contain; border-radius: 0; box-shadow: none; }
+.sidebar-brand .brand-mark { width: 46px; height: 30px; object-fit: contain; border-radius: 0; box-shadow: none; }
 .sidebar-name { font-weight: 700; letter-spacing: -0.02em; font-size: 0.95rem; line-height: 1.1; }
 .sidebar-sub { font-size: 0.66rem; color: var(--text-muted); letter-spacing: 0.1em; text-transform: uppercase; margin-top: 0.2rem; }
 .sidebar-close { margin-left: auto; }
@@ -591,9 +591,9 @@ body.menu-open #sidebarOpen i { transform: rotate(90deg); }
 /* Oversized, low-opacity logo that bleeds out of the header like a watermark. */
 .topbar-mark {
   position: absolute;
-  left: -0.45rem;
-  top: -26px;
-  height: 122px;
+  left: -0.6rem;
+  top: -42px;
+  height: 150px;
   width: auto;
   object-fit: contain;
   opacity: 0.13;
