@@ -308,9 +308,17 @@ async def delete_profile(profile_id: str, services = Depends(get_services), user
 
 @router.get("/schedules")
 async def list_schedules(services = Depends(get_services)):
-    """List all schedules."""
-    schedules = services.scheduler.get_schedules()
-    return {"schedules": [s.__dict__ for s in schedules]}
+    """List all schedules as plain JSON (APScheduler triggers are not serializable)."""
+    runtime = services.settings.get()
+    jobs = {job.id: job for job in services.scheduler.get_schedules()}
+    items = []
+    for sid, schedule in runtime.schedules.items():
+        item = schedule.model_dump() if hasattr(schedule, "model_dump") else dict(schedule)
+        job = jobs.get(sid)
+        if job is not None and job.next_run is not None:
+            item["next_run"] = job.next_run.isoformat()
+        items.append(item)
+    return {"schedules": items}
 
 
 @router.post("/schedules")
