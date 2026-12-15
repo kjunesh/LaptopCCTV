@@ -138,7 +138,9 @@ class AlertService:
     def _deliver(self, payload: dict, alerts: AlertSettings) -> None:
         message = self._message(payload)
         event_id = payload.get("event_id")
-        snapshot = self._resolve_snapshot(payload.get("snapshot_path"))
+        snapshot = self._inline_snapshot(payload.get("snapshot_base64")) or self._resolve_snapshot(
+            payload.get("snapshot_path")
+        )
         successes: list[str] = []
         failures: list[str] = []
 
@@ -193,6 +195,29 @@ class AlertService:
             lines.append(f"Motion area: {area}%")
         lines.append(f"Dashboard: {link}")
         return "\n".join(lines)
+
+    def _inline_snapshot(self, encoded: object) -> Optional[Path]:
+        """Save a base64 screenshot sent by the guard and return its path."""
+
+        if not isinstance(encoded, str) or not encoded.strip():
+            return None
+        try:
+            raw = base64.b64decode(encoded, validate=True)
+        except ValueError:
+            LOG.warning("Ignoring guard alert screenshot that is not valid base64")
+            return None
+        if len(raw) < 100 or not (raw[:2] == b"\xff\xd8" or raw[:8] == b"\x89PNG\r\n\x1a\n"):
+            LOG.warning("Ignoring guard alert screenshot that is not a JPEG/PNG image")
+            return None
+        try:
+            folder = self.paths.data_dir / "guard-alerts"
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / f"alert-{datetime.now().strftime('%Y%m%d%H%M%S')}.jpg"
+            path.write_bytes(raw)
+            return path
+        except OSError:
+            LOG.warning("Could not save guard alert screenshot", exc_info=True)
+            return None
 
     def _resolve_snapshot(self, relative: Optional[str]) -> Optional[Path]:
         if not relative:
