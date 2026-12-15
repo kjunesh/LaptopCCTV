@@ -160,12 +160,11 @@ class SecurityService:
         ip = self.client_ip(request)
         user_agent = (request.headers.get("user-agent") or "")[:300]
         with self.db.session() as session:
-            # Avoid unbounded session rows for a user.
+            # Only remove expired sessions: evicting live ones logs the user
+            # out whenever another client (e.g. the guard) signs in.
             stale = session.scalars(
                 select(AuthSession)
-                .where(AuthSession.user_id == user_id)
-                .order_by(AuthSession.created_at.desc())
-                .offset(20)
+                .where(AuthSession.user_id == user_id, AuthSession.expires_at <= now)
             ).all()
             for row in stale:
                 session.delete(row)

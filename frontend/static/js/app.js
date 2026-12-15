@@ -199,7 +199,9 @@ async function boot() {
     return;
   }
   try {
-    const module = await import(modulePath);
+    // Cache-bust page modules so dashboard updates are visible after a deploy.
+    const version = encodeURIComponent(document.body.dataset.version || "");
+    const module = await import(`${modulePath}?v=${version}`);
     await module.init(shellContext());
   } catch (error) {
     console.error(error);
