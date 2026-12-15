@@ -1024,6 +1024,11 @@ class RecorderPool:
                 for recorder in self._recorders.values():
                     recorder.set_mode(self._mode_override)
 
+    def current_mode(self) -> str:
+        """Mode in effect right now (runtime override wins over stored config)."""
+        with self._lock:
+            return self._mode_override or self._settings.recording.mode
+
     def set_mode(self, mode: str) -> None:
         """Apply a runtime-only recording mode to every camera."""
 

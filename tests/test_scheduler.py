@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,9 +14,14 @@ from app.settings_store import ScheduleSettings, default_settings
 class FakeRecorder:
     def __init__(self) -> None:
         self.modes: list[str] = []
+        self.mode = "motion"
+
+    def current_mode(self) -> str:
+        return self.mode
 
     def set_mode(self, mode: str) -> None:
         self.modes.append(mode)
+        self.mode = mode
 
 
 def _manager(recorder: FakeRecorder) -> ScheduleManager:
@@ -55,6 +61,50 @@ def test_schedule_manager_registers_recording_mode() -> None:
         assert any(job.id == "timer_test" for job in manager.get_schedules())
     finally:
         manager.stop()
+
+
+def _timer_pair(start_at: datetime, end_at: datetime, enabled: bool = True) -> dict:
+    def cron(value: datetime) -> str:
+        return f"{value.minute} {value.hour} * * *"
+    common = dict(type="recording_mode", camera_ids=[], timezone="UTC", enabled=enabled)
+    return {
+        "recording_timer_start": ScheduleSettings(
+            id="recording_timer_start", name="start", cron_expression=cron(start_at),
+            config={"mode": "continuous"}, **common,
+        ),
+        "recording_timer_end": ScheduleSettings(
+            id="recording_timer_end", name="end", cron_expression=cron(end_at),
+            config={"mode": "motion"}, **common,
+        ),
+    }
+
+
+def test_sync_sets_continuous_inside_window() -> None:
+    now = datetime.now(timezone.utc)
+    recorder = FakeRecorder()
+    manager = _manager(recorder)
+    manager._pending = _timer_pair(now - timedelta(hours=1), now + timedelta(hours=1))
+    manager.sync_recording_timer()
+    assert recorder.modes == ["continuous"]
+
+
+def test_sync_restores_outside_mode_after_window() -> None:
+    now = datetime.now(timezone.utc)
+    recorder = FakeRecorder()
+    recorder.mode = "continuous"
+    manager = _manager(recorder)
+    manager._pending = _timer_pair(now + timedelta(hours=1), now + timedelta(hours=2))
+    manager.sync_recording_timer()
+    assert recorder.modes == ["motion"]
+
+
+def test_sync_is_noop_when_timer_disabled() -> None:
+    now = datetime.now(timezone.utc)
+    recorder = FakeRecorder()
+    manager = _manager(recorder)
+    manager._pending = _timer_pair(now - timedelta(hours=1), now + timedelta(hours=1), enabled=False)
+    manager.sync_recording_timer()
+    assert recorder.modes == []
 
 
 def test_recorder_pool_mode_override_survives_settings_reload(tmp_path: Path) -> None:

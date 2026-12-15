@@ -11,6 +11,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 try:
     from apscheduler.schedulers.background import BackgroundScheduler
@@ -56,6 +57,7 @@ class ScheduleManager:
         self._pending: dict[str, ScheduleSettings] = {}
         self._lock = threading.Lock()
         self._running = False
+        self._timer_synced_mode: Optional[str] = None
 
     def start(self) -> None:
         if not APSCHEDULER_AVAILABLE:
@@ -69,10 +71,23 @@ class ScheduleManager:
         self._scheduler.start()
         self._running = True
 
+        # Re-evaluate the continuous-recording window every minute. Cron jobs
+        # only fire at the exact start/end time; a restart or a missed trigger
+        # inside the window would otherwise leave the recorder in the wrong
+        # mode until the following day.
+        self._scheduler.add_job(
+            self.sync_recording_timer,
+            IntervalTrigger(minutes=1),
+            id="recording_timer_sync",
+            replace_existing=True,
+            max_instances=1,
+        )
+
         with self._lock:
             pending = list(self._pending.values())
         for schedule in pending:
             self.add_schedule(schedule)
+        self.sync_recording_timer()
 
         LOG.info("Schedule manager started")
 
@@ -90,6 +105,7 @@ class ScheduleManager:
             self.remove_schedule(schedule_id)
         for schedule in schedules.values():
             self.add_schedule(schedule)
+        self.sync_recording_timer()
 
     def stop(self) -> None:
         if self._scheduler:
@@ -191,6 +207,76 @@ class ScheduleManager:
         except Exception as exc:
             LOG.error("Failed to run schedule %s now: %s", schedule_id, exc)
             return False
+
+    @staticmethod
+    def _cron_hour_minute(expression: str) -> Optional[tuple[int, int]]:
+        parts = str(expression or "").split()
+        if len(parts) < 2:
+            return None
+        try:
+            hour, minute = int(parts[1]), int(parts[0])
+        except ValueError:
+            return None
+        if not (0 <= hour <= 23 and 0 <= minute <= 59):
+            return None
+        return hour, minute
+
+    def sync_recording_timer(self) -> None:
+        """Keep the recorder mode in step with the configured daily window.
+
+        Recording-mode schedules are runtime-only, so a service restart or a
+        missed cron trigger (the host was asleep, for example) used to leave
+        the recorder in the wrong mode for the rest of the window. This runs on
+        startup, on every settings reload and once a minute while the manager
+        is running, and is a no-op when no timer is configured or enabled.
+        """
+        with self._lock:
+            schedules = dict(self._pending)
+        if not schedules:
+            return
+
+        start = schedules.get("recording_timer_start")
+        end = schedules.get("recording_timer_end")
+        candidates = [
+            s for s in schedules.values()
+            if s.type == "recording_mode" and s.enabled
+        ]
+        if start is None or end is None:
+            starts = [s for s in candidates if s.config.get("mode") == "continuous"]
+            ends = [s for s in candidates if s.config.get("mode") != "continuous"]
+            start = start if start and start.enabled else (starts[0] if starts else None)
+            end = end if end and end.enabled else (ends[0] if ends else None)
+        if start is None or end is None or not start.enabled or not end.enabled:
+            self._timer_synced_mode = None
+            return
+
+        times = (self._cron_hour_minute(start.cron_expression),
+                 self._cron_hour_minute(end.cron_expression))
+        if times[0] is None or times[1] is None:
+            LOG.warning("Recording timer has an unreadable cron expression; skipping sync")
+            return
+
+        zone_name = start.timezone or end.timezone or "UTC"
+        try:
+            now = datetime.now(ZoneInfo(zone_name))
+        except (ZoneInfoNotFoundError, ValueError):
+            now = datetime.now(timezone.utc)
+        begin = times[0][0] * 60 + times[0][1]
+        finish = times[1][0] * 60 + times[1][1]
+        current = now.hour * 60 + now.minute
+        inside = current >= begin and current < finish if begin <= finish else current >= begin or current < finish
+        outside_mode = str(end.config.get("mode") or "motion")
+        desired = "continuous" if inside else outside_mode
+
+        recorder = self._recorder
+        if recorder is None or not hasattr(recorder, "set_mode"):
+            return
+        current_mode = recorder.current_mode() if hasattr(recorder, "current_mode") else None
+        if current_mode == desired:
+            return
+        recorder.set_mode(desired)
+        self._timer_synced_mode = desired
+        LOG.info("Recording timer window (%s): mode=%s (now %s)", zone_name, desired, now.strftime("%H:%M"))
 
     def _get_schedule_action(self, schedule: ScheduleSettings) -> Optional[Callable]:
         if schedule.type == "recording":
