@@ -1,78 +1,94 @@
-/* Lycan Guard tab: status, controls, scripted triggers and local AI chat. */
+/* Lycan Guard tab: status, controls, husky watch, scripted triggers and chat.
+   Full logs live in the main Logs page (lycan-guard.log), not here. */
 
 function byId(id) {
   return document.getElementById(id);
 }
 
-function statusCard(label, value, tone = "") {
-  return `<div class="col-6 col-lg-3">
+function metric(label, value, tone = "") {
+  return `<div class="col-6 col-xl-3">
     <div class="card border-0 shadow-sm h-100">
       <div class="card-body p-3">
-        <div class="text-secondary small">${label}</div>
-        <div class="fw-semibold ${tone}">${value}</div>
+        <div class="text-secondary small text-uppercase">${label}</div>
+        <div class="fs-6 fw-semibold ${tone}">${value}</div>
       </div>
     </div>
   </div>`;
 }
 
+function dogStateBadge(state) {
+  const map = {
+    away: ["muted", "bi-moon"],
+    active: ["ok", "bi-app-indicator"],
+    howling: ["danger", "bi-soundwave"],
+  };
+  const [tone, icon] = map[state] || map.away;
+  return `<span class="badge-soft ${tone}"><i class="bi ${icon} me-1"></i>${ctxGlobal.esc(state || "away")}</span>`;
+}
+
+let ctxGlobal = null;
+
 export async function init(ctx) {
+  ctxGlobal = ctx;
   const content = byId("pageContent");
   const isAdmin = ctx.user.role === "admin";
 
   content.innerHTML = `
-    <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-3">
+    <section class="page-head">
       <div>
-        <h5 class="mb-1"><i class="bi bi-shield-check me-2"></i>Lycan Guard</h5>
-        <div class="text-secondary small">Autonomous CCTV monitor - huskies, movement and howls</div>
+        <h2><i class="bi bi-shield-check me-2"></i>Lycan Guard</h2>
+        <p>Always-on watchdog for the two huskies - movement, howls and scripted triggers.</p>
       </div>
-      <div class="d-flex gap-2">
-        <button class="btn btn-ghost btn-sm" id="guardRefresh"><i class="bi bi-arrow-clockwise me-1"></i>Refresh</button>
-        <button class="btn btn-outline-info btn-sm" id="guardReport"><i class="bi bi-card-text me-1"></i>Report</button>
-        ${isAdmin ? '<button class="btn btn-primary btn-sm" id="guardCheck"><i class="bi bi-search me-1"></i>Check now</button>' : ""}
+      <div class="head-actions">
+        <button class="btn btn-ghost btn-sm" id="guardRefresh"><i class="bi bi-arrow-clockwise me-2"></i>Refresh</button>
+        <button class="btn btn-outline-info btn-sm" id="guardReport"><i class="bi bi-card-text me-2"></i>Report</button>
+        <a class="btn btn-outline-secondary btn-sm" href="/logs?file=lycan-guard.log"><i class="bi bi-file-earmark-text me-2"></i>Guard log</a>
+        ${isAdmin ? '<button class="btn btn-primary btn-sm" id="guardCheck"><i class="bi bi-search me-2"></i>Check now</button>' : ""}
       </div>
-    </div>
+    </section>
 
-    <div class="row g-3 mb-3" id="guardCards"></div>
+    <div class="row g-2 mb-3" id="guardCards"></div>
 
     <div class="row g-3">
-      <div class="col-lg-7">
+      <div class="col-xl-7">
         <div class="card border-0 shadow-sm mb-3">
           <div class="card-header bg-transparent border-0 pb-0">
-            <strong><i class="bi bi-sliders2 me-2"></i>Controls</strong>
+            <h6 class="mb-0"><i class="bi bi-sliders2 me-2"></i>Guard controls</h6>
           </div>
           <div class="card-body pt-2">
             ${isAdmin ? `
-            <div class="d-flex flex-wrap gap-2 mb-3">
+            <div class="d-flex flex-wrap gap-2">
               <button class="btn btn-outline-success btn-sm" data-cmd="arm"><i class="bi bi-shield-check me-1"></i>Arm</button>
               <button class="btn btn-outline-warning btn-sm" data-cmd="disarm"><i class="bi bi-shield-x me-1"></i>Disarm</button>
               <button class="btn btn-outline-secondary btn-sm" data-cmd="reload_triggers"><i class="bi bi-arrow-repeat me-1"></i>Reload triggers</button>
               <button class="btn btn-outline-info btn-sm" data-cmd="speak"><i class="bi bi-soundwave me-1"></i>Speak last alert</button>
             </div>
-            <hr>
-            <label class="form-label small mb-1">Script a trigger (written to guard-triggers.json)</label>
-            <div class="input-group input-group-sm mb-2">
+            <hr class="my-3">
+            <label class="form-label small mb-1">Script a dog trigger</label>
+            <div class="input-group input-group-sm">
               <select class="form-select" id="triggerDog" style="max-width: 11rem">
                 <option value="husky_1">Husky 1</option>
                 <option value="husky_2">Husky 2</option>
               </select>
               <input type="text" class="form-control" id="triggerMessage" placeholder="e.g. at the front door">
-              <button class="btn btn-primary" id="triggerSend">Add</button>
+              <button class="btn btn-primary" id="triggerSend">Add event</button>
             </div>
+            <div class="form-text">Writes a new event to <code>guard-triggers.json</code>; the guard reloads it automatically.</div>
             ` : '<div class="text-secondary small">Controls require the admin role.</div>'}
           </div>
         </div>
 
         <div class="card border-0 shadow-sm">
           <div class="card-header bg-transparent border-0 pb-0">
-            <strong><i class="bi bi-chat-dots me-2"></i>Ask Lycan</strong>
+            <h6 class="mb-0"><i class="bi bi-chat-dots me-2"></i>Ask Lycan</h6>
           </div>
           <div class="card-body pt-2">
-            <div class="small text-secondary mb-2" id="guardChatLog">Sir, I am watching the two huskies.</div>
-            <div class="input-group input-group-sm mb-2">
-              <input type="text" class="form-control" id="guardChatInput" placeholder="Any movement on the front camera?">
+            <div class="small bg-body-tertiary rounded p-3 mb-3" id="guardChatLog" style="min-height: 5rem; white-space: pre-wrap">Sir, I am watching the two huskies.</div>
+            <div class="input-group input-group-sm mb-3">
+              <input type="text" class="form-control" id="guardChatInput" placeholder="Ask about guard status...">
               <button class="btn btn-primary" id="guardChatSend">Send</button>
             </div>
-            <label class="form-label small mb-1">Attach a live camera frame (on-demand vision)</label>
+            <label class="form-label small mb-1">Ask about a live camera frame</label>
             <div class="input-group input-group-sm">
               <select class="form-select" id="guardChatCamera" style="max-width: 11rem">
                 <option value="">No frame</option>
@@ -82,56 +98,84 @@ export async function init(ctx) {
               <input type="text" class="form-control" id="guardVisionQuestion" placeholder="What is happening in this frame?">
               <button class="btn btn-outline-primary" id="guardVisionSend">Ask</button>
             </div>
+            <div class="form-text">Vision is on-demand: the model starts when asked and stops after an idle period.</div>
           </div>
         </div>
       </div>
 
-      <div class="col-lg-5">
-        <div class="card border-0 shadow-sm h-100">
+      <div class="col-xl-5">
+        <div class="card border-0 shadow-sm mb-3">
           <div class="card-header bg-transparent border-0 pb-0 d-flex justify-content-between align-items-center">
-            <strong><i class="bi bi-list-ul me-2"></i>Guard log</strong>
-            <button class="btn btn-ghost btn-sm" id="guardLogRefresh"><i class="bi bi-arrow-clockwise"></i></button>
+            <h6 class="mb-0"><i class="bi bi-paw me-2"></i>Husky watch</h6>
+            <span class="badge-soft muted" id="guardDogCount">0 tracked</span>
+          </div>
+          <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+              <thead><tr><th>Dog</th><th>Camera</th><th>State</th><th>Last seen</th></tr></thead>
+              <tbody id="guardDogRows"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card border-0 shadow-sm mb-3">
+          <div class="card-header bg-transparent border-0 pb-0">
+            <h6 class="mb-0"><i class="bi bi-bell me-2"></i>Latest alerts</h6>
           </div>
           <div class="card-body pt-2">
-            <pre class="small mb-0" id="guardLog" style="max-height: 22rem; overflow: auto; white-space: pre-wrap"></pre>
+            <div class="small" id="guardAlerts" style="white-space: pre-wrap">No recent alerts.</div>
+            <a class="small text-decoration-none" href="/logs?file=lycan-guard.log">Open the full guard log in Logs <i class="bi bi-arrow-right"></i></a>
           </div>
+        </div>
+
+        <div class="card border-0 shadow-sm">
+          <div class="card-header bg-transparent border-0 pb-0">
+            <h6 class="mb-0"><i class="bi bi-hdd-rack me-2"></i>Monitoring</h6>
+          </div>
+          <div class="card-body pt-2 small" id="guardSensors"></div>
         </div>
       </div>
     </div>`;
 
   function renderStatus(data) {
     byId("guardCards").innerHTML = [
-      statusCard("State", data.armed ? "Armed" : "Disarmed", data.armed ? "text-success" : "text-warning"),
-      statusCard("Uptime", ctx.formatDuration(data.uptime_s)),
-      statusCard("Cameras", (data.cameras || []).length),
-      statusCard("Howl monitor", data.howl ? ctx.esc(data.howl_labels) : "Off"),
-      statusCard("Last check", ctx.esc(data.last_check || "waiting")),
-      statusCard("Alerts (recent)", (data.last_alerts || []).length),
+      metric("State", data.armed ? "Armed" : "Disarmed", data.armed ? "text-success" : "text-warning"),
+      metric("Uptime", ctx.formatDuration(data.uptime_s)),
+      metric("Cameras", (data.cameras || []).length),
+      metric("Howl labels", ctx.esc(data.howl_labels || "off")),
       ...(data.dogs || []).map((dog) =>
-        statusCard(
-          dog.name || dog.id || "Dog",
-          `${ctx.esc(dog.state || "away")}${dog.last_seen ? ` · ${ctx.timeAgo(dog.last_seen)}` : ""}`,
-          dog.state === "howling" ? "text-danger" : dog.state === "active" ? "text-success" : ""
-        )
+        metric(dog.name || dog.id || "Dog", dogStateBadge(dog.state), "")
       ),
     ].join("");
+
+    const dogs = data.dogs || [];
+    byId("guardDogCount").textContent = `${dogs.length} tracked`;
+    byId("guardDogRows").innerHTML = dogs.length
+      ? dogs.map((dog) => `<tr>
+          <td>${ctx.esc(dog.name || dog.id)}</td>
+          <td>${ctx.esc(dog.camera || "-")}</td>
+          <td>${dogStateBadge(dog.state)}</td>
+          <td>${dog.last_seen ? ctx.esc(ctx.timeAgo(dog.last_seen)) : "never"}</td>
+        </tr>`).join("")
+      : '<tr><td colspan="4" class="text-secondary">No dogs configured.</td></tr>';
+
+    const alerts = data.last_alerts || [];
+    byId("guardAlerts").textContent = alerts.length
+      ? alerts.map((a) => `• ${a}`).join("\n")
+      : "No recent alerts.";
+
+    byId("guardSensors").innerHTML = `
+      <div class="d-flex justify-content-between border-bottom py-1"><span>Movement</span><strong>${data.movement ? "On" : "Off"}</strong></div>
+      <div class="d-flex justify-content-between border-bottom py-1"><span>Howl monitor</span><strong>${data.howl ? "On" : "Off"}</strong></div>
+      <div class="d-flex justify-content-between border-bottom py-1"><span>Vision on demand</span><strong>${data.vision ? "On" : "Off"}</strong></div>
+      <div class="d-flex justify-content-between border-bottom py-1"><span>Last check</span><span>${ctx.esc(String(data.last_check || "waiting").slice(0, 60))}</span></div>
+      <div class="mt-2"><a class="text-decoration-none" href="/logs?file=lycan-guard.log"><i class="bi bi-file-earmark-text me-1"></i>lycan-guard.log in Logs</a></div>`;
   }
 
   async function refresh() {
     try {
-      const status = await ctx.api("/api/guard/status");
-      renderStatus(status);
+      renderStatus(await ctx.api("/api/guard/status"));
     } catch (error) {
       ctx.toast(error.message, "error", "Guard status unavailable");
-    }
-  }
-
-  async function refreshLog() {
-    try {
-      const result = await ctx.api("/api/guard/log?tail=80");
-      byId("guardLog").textContent = (result.lines || []).join("\n");
-    } catch (error) {
-      byId("guardLog").textContent = error.message;
     }
   }
 
@@ -153,33 +197,6 @@ export async function init(ctx) {
   document.querySelectorAll("[data-cmd]").forEach((button) => {
     button.addEventListener("click", () => command(button.dataset.cmd));
   });
-  byId("guardLogRefresh")?.addEventListener("click", refreshLog);
-  byId("guardReport")?.addEventListener("click", async () => {
-    try {
-      const result = await ctx.api("/api/guard/report");
-      ctx.toast(result.summary || "No summary", "success", "Guard report");
-      byId("guardChatLog").textContent += `\nLycan  ▸ ${result.summary}`;
-    } catch (error) {
-      ctx.toast(error.message, "error", "Report failed");
-    }
-  });
-  byId("guardVisionSend")?.addEventListener("click", async () => {
-    const camera = byId("guardChatCamera").value;
-    const question = byId("guardVisionQuestion").value.trim();
-    if (!camera || !question) return;
-    const log = byId("guardChatLog");
-    log.textContent += `\nYou  ▸ [frame: ${camera}] ${question}`;
-    try {
-      const result = await ctx.api("/api/guard/chat", {
-        method: "POST",
-        body: { camera, message: question },
-      });
-      log.textContent += `\nLycan  ▸ ${result.reply || "(no reply)"}`;
-    } catch (error) {
-      log.textContent += `\nLycan  ▸ unavailable: ${error.message}`;
-    }
-    log.scrollTop = log.scrollHeight;
-  });
   byId("triggerSend")?.addEventListener("click", () => {
     const dog = byId("triggerDog").value;
     const message = byId("triggerMessage").value.trim();
@@ -194,29 +211,49 @@ export async function init(ctx) {
     });
     byId("triggerMessage").value = "";
   });
-
-  async function sendChat() {
-    const input = byId("guardChatInput");
-    const message = input.value.trim();
-    if (!message) return;
-    input.value = "";
-    const log = byId("guardChatLog");
-    log.textContent += `\nYou  ▸ ${message}`;
+  byId("guardReport")?.addEventListener("click", async () => {
     try {
-      const result = await ctx.api("/api/guard/chat", { method: "POST", body: { message } });
+      const result = await ctx.api("/api/guard/report");
+      ctx.toast(result.summary || "No summary", "success", "Guard report");
+      byId("guardChatLog").textContent += `\nLycan  ▸ ${result.summary}`;
+    } catch (error) {
+      ctx.toast(error.message, "error", "Report failed");
+    }
+  });
+
+  async function sendChat(withFrame = false) {
+    const log = byId("guardChatLog");
+    let body;
+    if (withFrame) {
+      const camera = byId("guardChatCamera").value;
+      const question = byId("guardVisionQuestion").value.trim();
+      if (!camera || !question) return;
+      body = { camera, message: question };
+      log.textContent += `\nYou  ▸ [${camera}] ${question}`;
+    } else {
+      const message = byId("guardChatInput").value.trim();
+      if (!message) return;
+      body = { message };
+      log.textContent += `\nYou  ▸ ${message}`;
+    }
+    try {
+      const result = await ctx.api("/api/guard/chat", { method: "POST", body });
       log.textContent += `\nLycan  ▸ ${result.reply || "(no reply)"}`;
     } catch (error) {
       log.textContent += `\nLycan  ▸ unavailable: ${error.message}`;
     }
     log.scrollTop = log.scrollHeight;
   }
-  byId("guardChatSend")?.addEventListener("click", sendChat);
+  byId("guardChatSend")?.addEventListener("click", () => sendChat(false));
+  byId("guardVisionSend")?.addEventListener("click", () => sendChat(true));
   byId("guardChatInput")?.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") sendChat();
+    if (event.key === "Enter") sendChat(false);
+  });
+  byId("guardVisionQuestion")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") sendChat(true);
   });
 
   await refresh();
-  await refreshLog();
-  const timer = window.setInterval(() => { refresh(); refreshLog(); }, 8000);
+  const timer = window.setInterval(refresh, 8000);
   window.addEventListener("pagehide", () => window.clearInterval(timer), { once: true });
 }

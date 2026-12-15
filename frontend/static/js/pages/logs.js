@@ -20,7 +20,7 @@ export async function init(ctx) {
   const content = byId("pageContent");
   const state = {
     tab: "application",
-    file: "app.log",
+    file: new URLSearchParams(window.location.search).get("file") || "app.log",
     lines: 300,
     auto: true,
     auditPage: 1,
@@ -191,7 +191,9 @@ export async function init(ctx) {
       select.innerHTML = files
         .map((file) => `<option value="${ctx.esc(file.name)}">${ctx.esc(file.name)} · ${ctx.formatBytes(file.size)}</option>`)
         .join("");
-      const preferred = files.find((file) => file.name === "app.log") || files[0];
+      const preferred = files.find((file) => file.name === state.file)
+        || files.find((file) => file.name === "app.log")
+        || files[0];
       state.file = preferred.name;
       select.value = state.file;
     } catch (error) {
