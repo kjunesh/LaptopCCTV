@@ -12,6 +12,24 @@ and a Windows service that starts at boot without a signed-in user.
 
 > **Status:** Version 3.0.0. Multi-camera support (local, IP/RTSP, ONVIF, virtual), camera groups/profiles, AI-powered detection (YOLO), scheduling/automation, cloud backup (S3/FTP/WebDAV), webhook integrations, and a first-run multi-camera setup wizard. The application, dashboard, logo-themed UI, recording pipeline, WebSocket A/V, camera discovery, USB auto-fallback, online update checks, Windows service host and installer sources are included. The camera pipeline was validated with the built-in simulator, a real microphone and two physical cameras; validate webcam access on your target laptop, especially when running as a Windows service (see [Session 0](#known-limitations)).
 
+## Lycan Guard extension
+
+The dashboard includes a **Lycan Guard** tab — an optional extension that turns
+a Lycan voice-assistant install on the same host into an autonomous guard for
+the cameras. The guard watches two cameras for movement, listens to the live
+audio stream for howls (MediaPipe YAMNet), and accepts scripted triggers from a
+JSON file. The tab shows live status, arm/disarm and check controls, scripted
+dog triggers, the alert log, and a chat box where Lycan answers from the current
+guard state.
+
+The dashboard proxies `GET /api/guard/status|log|triggers` and
+`POST /api/guard/command|chat` to a loopback-only control API on
+`127.0.0.1:8090`. Mutating commands require the admin role and CSRF token.
+Guard alerts are written to `lycan-guard.log` in this application's logs folder
+(`<data_dir>\logs`), so they appear in the normal **Logs** page next to
+`app.log`. The guard itself is a separate Lycan installation; this repository
+only provides the dashboard integration.
+
 ## Download installer
 
 The Windows installer is published as a **GitHub Release asset**, not as a file

@@ -34,7 +34,7 @@ from .ddns import DdnsService
 from .multicam import MultiCameraManager, SetupWizard
 from .recording import RecorderPool
 from .retention import RetentionService
-from .routers import auth, events, logs, pages, recordings, settings as settings_api, system, users, v3
+from .routers import auth, events, guard, logs, pages, recordings, settings as settings_api, system, users, v3
 from .scheduler import ActionRuleEngine, ScheduleManager
 from .security import SecurityService, security_headers
 from .settings_store import SettingsStore, default_settings
@@ -362,6 +362,7 @@ def create_app(
     app.include_router(users.router)
     app.include_router(logs.router)
     app.include_router(system.router)
+    app.include_router(guard.router)
     app.include_router(streaming_router)
     app.include_router(v3.router)
     app.include_router(v3.wizard_router)

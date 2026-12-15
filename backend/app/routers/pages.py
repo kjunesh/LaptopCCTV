@@ -17,6 +17,7 @@ NAV_ITEMS = [
     {"page": "dashboard", "path": "/dashboard", "label": "Live View", "icon": "bi-broadcast-pin"},
     {"page": "recordings", "path": "/recordings", "label": "Recordings", "icon": "bi-camera-replay"},
     {"page": "events", "path": "/events", "label": "Motion Events", "icon": "bi-activity"},
+    {"page": "guard", "path": "/guard", "label": "Lycan Guard", "icon": "bi-shield-check"},
     {"page": "settings", "path": "/settings", "label": "Settings", "icon": "bi-sliders", "admin": True},
     {"page": "users", "path": "/users", "label": "Users", "icon": "bi-people", "admin": True},
     {"page": "logs", "path": "/logs", "label": "Logs", "icon": "bi-file-earmark-text", "admin": True},
@@ -27,6 +28,7 @@ PAGE_TITLES = {
     "dashboard": "Live View",
     "recordings": "Recordings",
     "events": "Motion Events",
+    "guard": "Lycan Guard",
     "settings": "Settings",
     "users": "User Management",
     "logs": "Logs",
@@ -139,6 +141,13 @@ def events_page(request: Request):
     if _auth(request) is None:
         return _login_redirect(request)
     return _render_page(request, "events")
+
+
+@router.get("/guard", response_class=HTMLResponse, include_in_schema=False)
+def guard_page(request: Request):
+    if _auth(request) is None:
+        return _login_redirect(request)
+    return _render_page(request, "guard")
 
 
 def _admin_page(request: Request, page: str):

@@ -27,6 +27,7 @@ const PAGE_MODULES = {
   dashboard: "./pages/live.js",
   recordings: "./pages/recordings.js",
   events: "./pages/events.js",
+  guard: "./pages/guard.js",
   settings: "./pages/settings.js",
   users: "./pages/users.js",
   logs: "./pages/logs.js",
