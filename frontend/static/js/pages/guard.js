@@ -33,6 +33,20 @@ function setGuardBadge(el, tone, text) {
 }
 
 let ctxGlobal = null;
+let guardDogs = [];
+
+function populateDogSelects(dogs) {
+  guardDogs = dogs || [];
+  for (const id of ["triggerDog", "enrollDog"]) {
+    const select = byId(id);
+    if (!select) continue;
+    const previous = select.value;
+    select.innerHTML = guardDogs.length
+      ? guardDogs.map((dog) => `<option value="${ctxGlobal.esc(dog.id)}">${ctxGlobal.esc(dog.name || dog.id)} — ${ctxGlobal.esc(dog.color || "husky")}</option>`).join("")
+      : '<option value="husky_1">Husky 1</option><option value="husky_2">Husky 2</option>';
+    if (guardDogs.some((dog) => dog.id === previous)) select.value = previous;
+  }
+}
 
 export async function init(ctx) {
   ctxGlobal = ctx;
@@ -73,8 +87,8 @@ export async function init(ctx) {
             <label class="form-label small mb-1">Script a dog trigger</label>
             <div class="input-group input-group-sm">
               <select class="form-select" id="triggerDog" style="max-width: 11rem">
-                <option value="husky_1">Husky 1 — pure white</option>
-                <option value="husky_2">Husky 2 — black &amp; white</option>
+                <option value="husky_1">Husky 1</option>
+                <option value="husky_2">Husky 2</option>
               </select>
               <input type="text" class="form-control" id="triggerMessage" placeholder="e.g. at the front door">
               <button class="btn btn-primary" id="triggerSend">Add event</button>
@@ -142,11 +156,11 @@ export async function init(ctx) {
             <h6 class="mb-0"><i class="bi bi-person-badge me-2"></i>Onboard from camera</h6>
           </div>
           <div class="card-body pt-2">
-            <div class="small text-secondary mb-2">Teach the guard each husky from its live camera frame. Husky 1 is the pure white husky; Husky 2 is the black and white husky.</div>
+            <div class="small text-secondary mb-2">Teach the guard each husky from its live camera frame. The local model also learns the coat difference: dark patches mean Rudra Anubis, an all-white coat means Mack Rudra Anubis.</div>
             <div class="input-group input-group-sm mb-2">
               <select class="form-select" id="enrollDog" style="max-width: 9rem">
-                <option value="husky_1">Husky 1 — pure white</option>
-                <option value="husky_2">Husky 2 — black &amp; white</option>
+                <option value="husky_1">Husky 1</option>
+                <option value="husky_2">Husky 2</option>
               </select>
               <select class="form-select" id="enrollCamera" style="max-width: 9rem">
                 <option value="primary">Primary</option>
@@ -196,6 +210,7 @@ export async function init(ctx) {
     ].join("");
 
     const dogs = data.dogs || [];
+    populateDogSelects(dogs);
     byId("guardDogCount").textContent = `${dogs.length} tracked`;
     byId("guardDogRows").innerHTML = dogs.length
       ? dogs.map((dog) => `<tr>
@@ -271,7 +286,7 @@ export async function init(ctx) {
         id: `ui-${Date.now()}`,
         type: "dog_seen",
         dog,
-        camera: dog === "husky_1" ? "primary" : "secondary",
+        camera: (guardDogs.find((d) => d.id === dog) || {}).camera || (dog === "husky_1" ? "primary" : "secondary"),
         message,
       },
     });
