@@ -384,10 +384,108 @@ function dropStale(feed) {
   }
 }
 
+const LAYOUT_KEY = "lycandrone.live.layout.v1";
+
+function initDragLayout() {
+  const zones = Array.from(document.querySelectorAll("[data-drop-zone]"));
+  const panels = Array.from(document.querySelectorAll("[data-panel-id]"));
+  if (!zones.length || !panels.length) return;
+
+  // Restore a saved order/zone for each panel.
+  try {
+    const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) || "{}");
+    for (const zone of zones) {
+      for (const id of saved[zone.dataset.dropZone] || []) {
+        const panel = panels.find((item) => item.dataset.panelId === id);
+        if (panel && panel.parentElement !== zone) zone.appendChild(panel);
+      }
+    }
+  } catch (_) {
+    /* ignore corrupt saved layout */
+  }
+
+  let dragging = null;
+  function saveLayout() {
+    const state = {};
+    for (const zone of zones) {
+      state[zone.dataset.dropZone] = Array.from(zone.querySelectorAll("[data-panel-id]"))
+        .map((panel) => panel.dataset.panelId);
+    }
+    try {
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify(state));
+    } catch (_) {
+      /* storage may be disabled */
+    }
+  }
+
+  for (const panel of panels) {
+    const handle = panel.querySelector(".panel-grip");
+    panel.draggable = true;
+    panel.addEventListener("dragstart", (event) => {
+      if (!handle || !handle.contains(event.target)) {
+        event.preventDefault();
+        return;
+      }
+      dragging = panel;
+      panel.classList.add("is-dragging");
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", panel.dataset.panelId);
+    });
+    panel.addEventListener("dragend", () => {
+      panel.classList.remove("is-dragging");
+      dragging = null;
+      for (const zone of zones) zone.classList.remove("drag-over");
+      saveLayout();
+    });
+  }
+
+  for (const zone of zones) {
+    zone.addEventListener("dragover", (event) => {
+      if (!dragging) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      zone.classList.add("drag-over");
+    });
+    zone.addEventListener("dragleave", (event) => {
+      if (!zone.contains(event.relatedTarget)) zone.classList.remove("drag-over");
+    });
+    zone.addEventListener("drop", (event) => {
+      event.preventDefault();
+      zone.classList.remove("drag-over");
+      if (!dragging) return;
+      const target = event.target.closest("[data-panel-id]");
+      if (target && target !== dragging) {
+        const rect = target.getBoundingClientRect();
+        const before = event.clientY < rect.top + rect.height / 2;
+        target.parentElement.insertBefore(dragging, before ? target : target.nextSibling);
+      } else {
+        zone.appendChild(dragging);
+      }
+      saveLayout();
+    });
+  }
+
+  byId("resetLayout")?.addEventListener("click", () => {
+    try {
+      localStorage.removeItem(LAYOUT_KEY);
+    } catch (_) {
+      /* ignore */
+    }
+    window.location.reload();
+  });
+}
+
 export async function init(ctx) {
   const content = byId("pageContent");
   const isAdmin = ctx.user.role === "admin";
   content.innerHTML = `
+    <style>
+      .panel-grip { cursor: grab; color: var(--bs-secondary-color, #8a96a8); padding: .15rem .35rem; border-radius: .3rem; user-select: none; }
+      .panel-grip:hover { background: rgba(255,255,255,.08); color: var(--bs-body-color, #e6edf5); }
+      .panel-grip:active { cursor: grabbing; }
+      .panel.is-dragging { opacity: .45; outline: 1px dashed var(--bs-primary, #4d9fff); }
+      [data-drop-zone].drag-over { outline: 1px dashed var(--bs-primary, #4d9fff); outline-offset: 4px; }
+    </style>
     <section class="page-head">
       <div>
         <h2>Live view</h2>
@@ -397,22 +495,26 @@ export async function init(ctx) {
         <button class="btn btn-ghost" type="button" id="pageSnapshotBtn"><i class="bi bi-camera me-2"></i>Primary snapshot</button>
         <a class="btn btn-ghost" href="/recordings"><i class="bi bi-camera-replay me-2"></i>Recordings</a>
         <a class="btn btn-primary" href="/events"><i class="bi bi-activity me-2"></i>Motion events</a>
+        <button class="btn btn-ghost" type="button" id="resetLayout" title="Restore the default panel order"><i class="bi bi-arrow-counterclockwise me-2"></i>Reset layout</button>
       </div>
     </section>
 
     <div class="live-layout">
-      <div class="live-main">
+      <div class="live-main" data-drop-zone="main">
         <div class="camera-grid" id="cameraGrid">
           ${CAMERA_FEEDS.map((meta) => cameraCard(meta, meta.id === "primary")).join("")}
         </div>
 
-        <div class="panel mt-3">
+        <div class="panel mt-3" data-panel-id="recent">
           <div class="section-head">
             <div>
               <h2>Recent motion</h2>
               <p>Latest activity captured by the primary camera.</p>
             </div>
-            <a class="btn btn-ghost btn-sm" href="/events">View all</a>
+            <div class="d-flex align-items-center gap-2">
+              <span class="panel-grip" title="Drag to move"><i class="bi bi-grip-vertical"></i></span>
+              <a class="btn btn-ghost btn-sm" href="/events">View all</a>
+            </div>
           </div>
           <div class="event-feed" id="recentEvents">
             <div class="feed-placeholder">Loading recent events…</div>
@@ -420,9 +522,9 @@ export async function init(ctx) {
         </div>
       </div>
 
-      <aside class="live-side">
-        <div class="panel side-panel">
-          <div class="side-panel-title"><span>Camera status</span><span class="badge-soft muted" id="cameraStateBadge">Unknown</span></div>
+      <aside class="live-side" data-drop-zone="side">
+        <div class="panel side-panel" data-panel-id="status">
+          <div class="side-panel-title"><span class="panel-grip" title="Drag to move"><i class="bi bi-grip-vertical"></i></span><span>Camera status</span><span class="badge-soft muted" id="cameraStateBadge">Unknown</span></div>
           <div class="status-list">
             ${statusRows()}
             <div class="status-row">
@@ -445,8 +547,8 @@ export async function init(ctx) {
           </div>
         </div>
 
-        <div class="panel side-panel">
-          <div class="side-panel-title"><span>Camera resources</span><span class="badge-soft muted" id="cameraResourceBadge">—</span></div>
+        <div class="panel side-panel" data-panel-id="resources">
+          <div class="side-panel-title"><span class="panel-grip" title="Drag to move"><i class="bi bi-grip-vertical"></i></span><span>Camera resources</span><span class="badge-soft muted" id="cameraResourceBadge">—</span></div>
           <div class="status-list" id="cameraResourceList">
             <div class="status-row">
               <div class="icon"><i class="bi bi-cpu"></i></div>
@@ -460,8 +562,8 @@ export async function init(ctx) {
           </div>
         </div>
 
-        <div class="panel side-panel">
-          <div class="side-panel-title"><span>Primary motion detection</span><span class="badge-soft muted" id="motionBadge">—</span></div>
+        <div class="panel side-panel" data-panel-id="motion">
+          <div class="side-panel-title"><span class="panel-grip" title="Drag to move"><i class="bi bi-grip-vertical"></i></span><span>Primary motion detection</span><span class="badge-soft muted" id="motionBadge">—</span></div>
           <div class="motion-meter">
             <div class="track"><div class="fill" id="motionFill"></div></div>
             <div class="labels">
@@ -482,8 +584,8 @@ export async function init(ctx) {
           </div>
         </div>
 
-        <div class="panel side-panel">
-          <div class="side-panel-title"><span>Quick actions</span></div>
+        <div class="panel side-panel" data-panel-id="actions">
+          <div class="side-panel-title"><span class="panel-grip" title="Drag to move"><i class="bi bi-grip-vertical"></i></span><span>Quick actions</span></div>
           <div class="quick-grid">
             <button class="quick-btn" type="button" id="quickSnapshot"><i class="bi bi-camera"></i>Primary snapshot</button>
             <button class="quick-btn" type="button" id="quickFullscreen"><i class="bi bi-arrows-fullscreen"></i>Primary full screen</button>
@@ -497,6 +599,8 @@ export async function init(ctx) {
         </div>
       </aside>
     </div>`;
+
+  initDragLayout();
 
   activeFeeds = {};
   for (const meta of CAMERA_FEEDS) {
