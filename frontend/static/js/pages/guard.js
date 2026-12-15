@@ -20,6 +20,7 @@ function metric(label, value, tone = "") {
 function dogStateBadge(state) {
   const map = {
     away: ["muted", "bi-moon"],
+    resting: ["muted", "bi-pause-circle"],
     active: ["ok", "bi-app-indicator"],
     howling: ["danger", "bi-soundwave"],
   };
@@ -169,7 +170,7 @@ export async function init(ctx) {
           </div>
           <div class="table-responsive">
             <table class="table table-sm align-middle mb-0">
-              <thead><tr><th>Subject</th><th>Appearance</th><th>Camera</th><th>State</th><th>Last seen</th></tr></thead>
+              <thead><tr><th>Subject</th><th>Appearance</th><th>Home camera</th><th>Location</th><th>State</th><th>Last seen</th></tr></thead>
               <tbody id="guardDogRows"></tbody>
             </table>
           </div>
@@ -260,14 +261,18 @@ export async function init(ctx) {
     }
     byId("guardDogCount").textContent = `${dogs.length} tracked`;
     byId("guardDogRows").innerHTML = dogs.length
-      ? dogs.map((dog) => `<tr>
+      ? dogs.map((dog) => {
+          const score = Number(dog.score) > 0 ? ` title="match ${Number(dog.score).toFixed(2)}"` : "";
+          return `<tr>
           <td>${ctx.esc(dog.name || dog.id)}</td>
           <td>${ctx.esc(dog.color || "-")}</td>
           <td>${ctx.esc(dog.camera || "-")}</td>
+          <td${score}>${dog.seen ? ctx.esc(dog.location || "-") : "not in frame"}</td>
           <td>${dogStateBadge(dog.state)}</td>
           <td>${dog.last_seen ? ctx.esc(ctx.timeAgo(dog.last_seen)) : "never"}</td>
-        </tr>`).join("")
-      : '<tr><td colspan="5" class="text-secondary">No subjects configured.</td></tr>';
+        </tr>`;
+        }).join("")
+      : '<tr><td colspan="6" class="text-secondary">No subjects configured.</td></tr>';
 
     const cams = (data.camera_status && data.camera_status.cameras) || [];
     byId("guardCameraRows").innerHTML = cams.length
