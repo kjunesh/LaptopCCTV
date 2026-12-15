@@ -368,9 +368,10 @@ export async function init(ctx) {
         body: { camera },
       });
       const match = result.subject || result.dog;
+      const scores = Object.entries(result.scores || {}).map(([id, value]) => `${id} ${Number(value).toFixed(2)}`).join(", ");
       byId("identifyResult").textContent = match
-        ? `${result.name || match}${result.color ? ` (${result.color})` : ""} detected (similarity ${Number(result.score).toFixed(2)})`
-        : `No enrolled subject matched in ${camera}.`;
+        ? `${result.name || match}${result.color ? ` (${result.color})` : ""} detected (similarity ${Number(result.score).toFixed(2)})${scores ? ` · ${scores}` : ""}`
+        : `No confident match in ${camera}${scores ? ` (${scores})` : ""}.`;
     } catch (error) {
       byId("identifyResult").textContent = `Identify failed: ${error.message}`;
     }
