@@ -378,7 +378,7 @@ h1, h2, h3 { letter-spacing: 0.01em; }
 }
 
 .sidebar-brand {
-  border-bottom-color: rgba(var(--accent-rgb), 0.14);
+  border-bottom-color: transparent;
 }
 
 .sidebar-name {
@@ -400,30 +400,23 @@ h1, h2, h3 { letter-spacing: 0.01em; }
 
 /* ---------------------------------------------------------------- topbar */
 .app-topbar {
-  border-bottom-color: rgba(var(--accent-rgb), 0.16);
-  background: linear-gradient(180deg, var(--surface-glass), rgba(3, 12, 22, 0.62));
+  border-bottom-color: transparent;
+  background: linear-gradient(180deg, var(--surface-glass), rgba(2, 4, 10, 0));
 }
 
 [data-bs-theme="light"] .app-topbar {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(238, 247, 252, 0.78));
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0));
 }
 
+/* Soft ambient glow instead of a hard ruler line across the header. */
 .app-topbar::after {
   content: "";
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -1px;
-  height: 1px;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(var(--accent-rgb), 0.85),
-    rgba(150, 245, 255, 0.2),
-    transparent
-  );
-  background-size: 220% 100%;
-  animation: holoScanner 9s linear infinite;
+  bottom: 0;
+  height: 64px;
+  background: radial-gradient(60% 100% at 42% 100%, rgba(var(--accent-rgb), 0.08), transparent 70%);
   pointer-events: none;
 }
 
