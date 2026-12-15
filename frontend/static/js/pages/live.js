@@ -540,6 +540,47 @@ export async function init(ctx) {
     if (text) text.textContent = detail;
   }
 
+  function applySidePanel(cameras, primary) {
+    // Update the status list directly from API data. This keeps the panel
+    // accurate even if a feed object was not created for a disabled camera.
+    for (const meta of CAMERA_FEEDS) {
+      const camera = cameras.find((item) => item && (
+        item.camera_id === meta.id || Number(item.camera_index) === meta.index
+      ));
+      const nameEl = document.querySelector(`[data-side-camera="${meta.id}"][data-side-role="name"]`);
+      const resolutionEl = document.querySelector(`[data-side-camera="${meta.id}"][data-side-role="resolution"]`);
+      const fpsEl = document.querySelector(`[data-side-camera="${meta.id}"][data-side-role="fps"]`);
+      if (!camera) {
+        if (nameEl) nameEl.textContent = "—";
+        if (resolutionEl) resolutionEl.textContent = "—";
+        if (fpsEl) fpsEl.textContent = "— fps";
+        continue;
+      }
+      if (nameEl) nameEl.textContent = camera.name || `${meta.label} camera`;
+      if (resolutionEl && camera.width && camera.height) {
+        resolutionEl.textContent = `${camera.width} × ${camera.height}`;
+      }
+      if (fpsEl) fpsEl.textContent = `${camera.fps ?? 0} fps`;
+      const badgeEl = document.querySelector(`[data-side-camera="${meta.id}"][data-side-role="state"]`);
+      if (badgeEl) {
+        if (camera.enabled === false) setBadge(badgeEl, "muted", "Disabled");
+        else if (camera.online) setBadge(badgeEl, "ok", "Online");
+        else setBadge(badgeEl, "danger", "Offline");
+        badgeEl.title = camera.error || "";
+      }
+    }
+    const stateBadge = byId("cameraStateBadge");
+    if (stateBadge) {
+      if (primary && primary.enabled !== false && primary.online) {
+        setBadge(stateBadge, "ok", "Online");
+      } else if (primary && primary.error && !/starting|applying/i.test(primary.error)) {
+        setBadge(stateBadge, "danger", "Offline");
+      } else {
+        setBadge(stateBadge, "muted", "Connecting");
+      }
+    }
+  }
+
   function applyCameras(cameras) {
     if (!Array.isArray(cameras)) return;
     for (const camera of cameras) {
@@ -1108,6 +1149,7 @@ export async function init(ctx) {
           ? [status.camera]
           : [];
       applyCameras(cameras);
+      applySidePanel(cameras, cameras.find((camera) => camera.camera_id === "primary") || status.camera || {});
       renderCameraResources(status.camera_metrics || {});
       renderAiStatus(status.ai || {});
       const primary = cameras.find((camera) => camera.camera_id === "primary") || status.camera || {};

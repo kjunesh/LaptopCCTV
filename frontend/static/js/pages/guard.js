@@ -26,6 +26,12 @@ function dogStateBadge(state) {
   return `<span class="badge-soft ${tone}"><i class="bi ${icon} me-1"></i>${ctxGlobal.esc(state || "away")}</span>`;
 }
 
+function setGuardBadge(el, tone, text) {
+  if (!el) return;
+  el.className = `badge-soft ${tone || "muted"}`;
+  el.textContent = text;
+}
+
 let ctxGlobal = null;
 
 export async function init(ctx) {
@@ -106,6 +112,20 @@ export async function init(ctx) {
       <div class="col-xl-5">
         <div class="card border-0 shadow-sm mb-3">
           <div class="card-header bg-transparent border-0 pb-0 d-flex justify-content-between align-items-center">
+            <h6 class="mb-0"><i class="bi bi-camera-video me-2"></i>Camera status</h6>
+            <span class="badge-soft muted" id="guardCameraBadge">Connecting</span>
+          </div>
+          <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+              <thead><tr><th>Camera</th><th>Resolution</th><th>FPS</th><th>State</th></tr></thead>
+              <tbody id="guardCameraRows"></tbody>
+            </table>
+          </div>
+          <div class="card-footer bg-transparent border-0 pt-0 small text-secondary" id="guardCameraFooter"></div>
+        </div>
+
+        <div class="card border-0 shadow-sm mb-3">
+          <div class="card-header bg-transparent border-0 pb-0 d-flex justify-content-between align-items-center">
             <h6 class="mb-0"><i class="bi bi-paw me-2"></i>Husky watch</h6>
             <span class="badge-soft muted" id="guardDogCount">0 tracked</span>
           </div>
@@ -157,6 +177,23 @@ export async function init(ctx) {
           <td>${dog.last_seen ? ctx.esc(ctx.timeAgo(dog.last_seen)) : "never"}</td>
         </tr>`).join("")
       : '<tr><td colspan="4" class="text-secondary">No dogs configured.</td></tr>';
+
+    const cams = (data.camera_status && data.camera_status.cameras) || [];
+    byId("guardCameraRows").innerHTML = cams.length
+      ? cams.map((cam) => `<tr>
+          <td>${ctx.esc(cam.name || cam.id || "Camera")}</td>
+          <td>${cam.width && cam.height ? `${cam.width} × ${cam.height}` : "—"}</td>
+          <td>${cam.fps != null ? `${cam.fps} fps` : "—"}</td>
+          <td>${cam.enabled === false ? "Disabled" : cam.online ? "Online" : "Offline"}</td>
+        </tr>`).join("")
+      : '<tr><td colspan="4" class="text-secondary">Camera status unavailable.</td></tr>';
+    const cs = data.camera_status || {};
+    const primary = cams.find((cam) => cam.id === "primary") || {};
+    const badgeState = primary.enabled === false ? "Disabled" : primary.online ? "Online" : "Offline";
+    setGuardBadge(byId("guardCameraBadge"), primary.online ? "ok" : "muted", badgeState);
+    byId("guardCameraFooter").textContent =
+      `Microphone: ${cs.audio_device || "—"}${cs.audio_live ? " (Live)" : ""} · ` +
+      `Recording: ${cs.recording_active ? "Active" : (cs.recording_mode || "off") === "off" ? "Disabled" : "Standby"}`;
 
     const alerts = data.last_alerts || [];
     byId("guardAlerts").textContent = alerts.length
