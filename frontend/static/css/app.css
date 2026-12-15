@@ -426,22 +426,34 @@ a { text-decoration: none; }
   position: fixed;
   inset: 0;
   z-index: 1035;
-  background: rgba(2, 2, 16, 0.62);
-  backdrop-filter: blur(2px);
+  background: rgba(2, 2, 16, 0.55);
+  backdrop-filter: blur(6px);
   opacity: 0;
   visibility: hidden;
-  transition: opacity 0.2s ease, visibility 0.2s ease;
+  transition: opacity 0.35s ease, visibility 0s linear 0.35s;
 }
+.sidebar-backdrop.show { opacity: 1; visibility: visible; transition-delay: 0s; }
 .app-sidebar {
   position: fixed;
   z-index: 1040;
   inset: 0 auto 0 0;
-  width: var(--sidebar-width);
+  width: min(300px, 86vw);
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--border-soft);
   background: var(--surface-glass);
   backdrop-filter: blur(22px);
+  box-shadow: var(--shadow-card);
+  transform: translateX(-102%);
+  visibility: hidden;
+  will-change: transform;
+  /* iOS sheet curve: fast launch, gentle landing. Only transform animates. */
+  transition: transform 0.4s cubic-bezier(0.32, 0.72, 0.28, 1), visibility 0s linear 0.4s;
+}
+.app-sidebar.open {
+  transform: translateX(0);
+  visibility: visible;
+  transition-delay: 0s;
 }
 .sidebar-brand {
   display: flex;
@@ -457,6 +469,23 @@ a { text-decoration: none; }
 .sidebar-name { font-weight: 700; letter-spacing: -0.02em; font-size: 0.95rem; line-height: 1.1; }
 .sidebar-sub { font-size: 0.66rem; color: var(--text-muted); letter-spacing: 0.1em; text-transform: uppercase; margin-top: 0.2rem; }
 .sidebar-close { margin-left: auto; }
+
+/* Animated menu control + cascading drawer links. */
+#sidebarOpen i { transition: transform 0.3s cubic-bezier(0.32, 0.72, 0.28, 1); }
+body.menu-open #sidebarOpen i { transform: rotate(90deg); }
+.app-sidebar.open .sidebar-link {
+  animation: drawerLinkIn 0.3s cubic-bezier(0.32, 0.72, 0.28, 1) both;
+  animation-delay: calc(var(--i, 0) * 22ms);
+}
+@keyframes drawerLinkIn {
+  from { opacity: 0; transform: translateX(-12px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-sidebar, .sidebar-backdrop, #sidebarOpen i { transition-duration: 1ms !important; }
+  .app-sidebar.open .sidebar-link { animation: none !important; }
+}
+
 .sidebar-nav { padding: 1rem 0.8rem; overflow-y: auto; flex: 1; }
 .sidebar-label {
   padding: 0.2rem 0.7rem 0.55rem;
@@ -543,7 +572,7 @@ a { text-decoration: none; }
   display: flex;
   flex-direction: column;
   min-height: 100vh;
-  margin-left: var(--sidebar-width);
+  margin-left: 0;
 }
 .app-topbar {
   position: sticky;
@@ -1357,15 +1386,6 @@ a { text-decoration: none; }
 }
 
 @media (max-width: 991.98px) {
-  .app-sidebar {
-    transform: translateX(-102%);
-    transition: transform 0.24s ease;
-    width: min(290px, 86vw);
-    box-shadow: var(--shadow-card);
-  }
-  .app-sidebar.open { transform: translateX(0); }
-  .sidebar-backdrop.show { opacity: 1; visibility: visible; }
-  .app-main { margin-left: 0; }
   .app-topbar { padding: 0 0.85rem; }
   .app-content { padding: 1rem 0.85rem 1.5rem; }
   .app-footer { padding: 0.8rem 1rem; }

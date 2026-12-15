@@ -89,16 +89,16 @@ function initSidebar() {
   const show = (visible) => {
     sidebar.classList.toggle("open", visible);
     if (backdrop) backdrop.classList.toggle("show", visible);
+    document.body.classList.toggle("menu-open", visible);
+    if (open) open.setAttribute("aria-expanded", String(visible));
+    // Lock background scrolling while the off-canvas drawer is open.
     document.body.style.overflow = visible ? "hidden" : "";
   };
-  on(open, "click", () => show(true));
+  on(open, "click", () => show(!sidebar.classList.contains("open")));
   on(close, "click", () => show(false));
   on(backdrop, "click", () => show(false));
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape") show(false);
-  });
-  window.addEventListener("resize", () => {
-    if (window.innerWidth >= 992) show(false);
   });
 }
 
