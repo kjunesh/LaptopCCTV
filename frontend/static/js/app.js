@@ -200,8 +200,9 @@ async function boot() {
   }
   try {
     // Cache-bust page modules so dashboard updates are visible after a deploy.
-    const version = encodeURIComponent(document.body.dataset.version || "");
-    const module = await import(`${modulePath}?v=${version}`);
+    // Bump BUILD_TOKEN whenever static JS changes.
+    const BUILD_TOKEN = "live-panel-fix-2";
+    const module = await import(`${modulePath}?v=${BUILD_TOKEN}`);
     await module.init(shellContext());
   } catch (error) {
     console.error(error);

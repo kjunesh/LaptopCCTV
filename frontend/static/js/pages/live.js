@@ -17,7 +17,8 @@ function byId(id) {
 }
 
 function sideEl(meta, role) {
-  return document.querySelector(`[data-side-camera="${meta.id}"][data-side-role="${role}"]`);
+  // data-side-camera is on the row; data-side-role is on a child element.
+  return document.querySelector(`[data-side-camera="${meta.id}"] [data-side-role="${role}"]`);
 }
 
 function feedForIndex(index) {
@@ -547,9 +548,9 @@ export async function init(ctx) {
       const camera = cameras.find((item) => item && (
         item.camera_id === meta.id || Number(item.camera_index) === meta.index
       ));
-      const nameEl = document.querySelector(`[data-side-camera="${meta.id}"][data-side-role="name"]`);
-      const resolutionEl = document.querySelector(`[data-side-camera="${meta.id}"][data-side-role="resolution"]`);
-      const fpsEl = document.querySelector(`[data-side-camera="${meta.id}"][data-side-role="fps"]`);
+      const nameEl = document.querySelector(`[data-side-camera="${meta.id}"] [data-side-role="name"]`);
+      const resolutionEl = document.querySelector(`[data-side-camera="${meta.id}"] [data-side-role="resolution"]`);
+      const fpsEl = document.querySelector(`[data-side-camera="${meta.id}"] [data-side-role="fps"]`);
       if (!camera) {
         if (nameEl) nameEl.textContent = "—";
         if (resolutionEl) resolutionEl.textContent = "—";
@@ -561,7 +562,7 @@ export async function init(ctx) {
         resolutionEl.textContent = `${camera.width} × ${camera.height}`;
       }
       if (fpsEl) fpsEl.textContent = `${camera.fps ?? 0} fps`;
-      const badgeEl = document.querySelector(`[data-side-camera="${meta.id}"][data-side-role="state"]`);
+      const badgeEl = document.querySelector(`[data-side-camera="${meta.id}"] [data-side-role="state"]`);
       if (badgeEl) {
         if (camera.enabled === false) setBadge(badgeEl, "muted", "Disabled");
         else if (camera.online) setBadge(badgeEl, "ok", "Online");
