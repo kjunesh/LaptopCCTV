@@ -84,6 +84,12 @@ def guard_identify(payload: dict[str, Any], _user: Any = Depends(get_current_use
     return _request("/identify", payload, timeout=60)
 
 
+@router.post("/api/guard/train")
+def guard_train(payload: dict[str, Any], _admin: Any = Depends(require_admin_csrf)) -> Any:
+    """Train a subject or an empty-room background from a curated JPEG."""
+    return _request("/train", payload, timeout=30)
+
+
 @router.post("/api/guard/subject")
 def guard_subject(
     payload: dict[str, Any],
