@@ -247,7 +247,12 @@ class ScheduleManager:
             start = start if start and start.enabled else (starts[0] if starts else None)
             end = end if end and end.enabled else (ends[0] if ends else None)
         if start is None or end is None or not start.enabled or not end.enabled:
-            self._timer_synced_mode = None
+            if self._timer_synced_mode is not None:
+                recorder = self._recorder
+                if recorder is not None and hasattr(recorder, "clear_mode"):
+                    recorder.clear_mode()
+                self._timer_synced_mode = None
+                LOG.info("Recording timer disabled - restored the configured recording mode")
             return
 
         times = (self._cron_hour_minute(start.cron_expression),

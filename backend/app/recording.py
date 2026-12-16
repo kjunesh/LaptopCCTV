@@ -1029,6 +1029,15 @@ class RecorderPool:
         with self._lock:
             return self._mode_override or self._settings.recording.mode
 
+    def clear_mode(self) -> None:
+        """Drop the runtime override and fall back to the persisted mode."""
+        with self._lock:
+            self._mode_override = None
+            persisted = self._settings.recording.mode
+            for recorder in self._recorders.values():
+                recorder.set_mode(persisted)
+        LOG.info("Runtime recording override cleared; mode=%s", persisted)
+
     def set_mode(self, mode: str) -> None:
         """Apply a runtime-only recording mode to every camera."""
 

@@ -85,6 +85,13 @@ def update_settings(
     except Exception as exc:
         LOG.exception("Failed to update settings")
         raise HTTPException(status_code=500, detail=f"Could not save settings: {exc}") from exc
+    # A manual recording-mode choice wins over the guard timer's runtime
+    # override; otherwise the timer would force it back within a minute.
+    recording = payload.get("recording")
+    if isinstance(recording, dict) and "mode" in recording:
+        clear_mode = getattr(services.recorder, "clear_mode", None)
+        if callable(clear_mode):
+            clear_mode()
     changed = sorted(key for key in payload.keys() if key not in {"clear_secrets"})
     audit_action(request, "settings.updated", f"Changed sections: {', '.join(changed) or 'none'}")
     result = services.settings.public_dict()

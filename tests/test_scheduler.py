@@ -15,9 +15,14 @@ class FakeRecorder:
     def __init__(self) -> None:
         self.modes: list[str] = []
         self.mode = "motion"
+        self.clears = 0
 
     def current_mode(self) -> str:
         return self.mode
+
+    def clear_mode(self) -> None:
+        self.clears += 1
+        self.mode = "motion"
 
     def set_mode(self, mode: str) -> None:
         self.modes.append(mode)
@@ -105,6 +110,20 @@ def test_sync_is_noop_when_timer_disabled() -> None:
     manager._pending = _timer_pair(now - timedelta(hours=1), now + timedelta(hours=1), enabled=False)
     manager.sync_recording_timer()
     assert recorder.modes == []
+
+
+def test_disabling_timer_clears_the_override() -> None:
+    now = datetime.now(timezone.utc)
+    recorder = FakeRecorder()
+    manager = _manager(recorder)
+    manager._pending = _timer_pair(now - timedelta(hours=1), now + timedelta(hours=1))
+    manager.sync_recording_timer()
+    assert recorder.modes == ["continuous"]
+    for schedule in manager._pending.values():
+        schedule.enabled = False
+    manager.sync_recording_timer()
+    assert recorder.clears == 1
+    assert recorder.mode == "motion"
 
 
 def test_recorder_pool_mode_override_survives_settings_reload(tmp_path: Path) -> None:
