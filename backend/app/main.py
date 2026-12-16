@@ -17,7 +17,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.templating import Jinja2Templates
 
 from . import __app_name__, __version__
-from .ai_detection import AIDetectionManager, download_yolo_model
+from .ai_detection import AIDetectionManager
 from .alerts import AlertService
 from .audio import AudioManager
 from .cloud import CloudBackupManager, WebhookManager
@@ -223,15 +223,11 @@ def create_app(
             cloud_backup.start()
             webhook_manager.start()
 
-            # Download the default AI model only when ONNX Runtime is present.
-            if ai_detection.is_available():
-                try:
-                    if download_yolo_model("yolov8n", str(paths.data_dir / "models")):
-                        ai_detection.load_model("yolov8n", "yolov8n.onnx")
-                except Exception:
-                    LOG.info("AI detection model unavailable", exc_info=True)
-            else:
-                LOG.info("AI detection disabled (onnxruntime not installed)")
+            # On-device AI is provided by Lycan Guard (loopback control API on
+            # port 8090). CCTV's standalone ONNX/YOLO detector is not used and
+            # is deliberately not loaded here - it only wastes RAM on a small
+            # host. Its APIs remain available for manual use.
+            LOG.info("Built-in AI: Lycan Guard at http://127.0.0.1:8090 (ONNX detector idle)")
 
         except Exception:
             LOG.exception("Failed during service startup")

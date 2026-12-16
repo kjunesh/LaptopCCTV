@@ -479,10 +479,7 @@ const wizard = {
                   </div>
                 </div>
                 <div class="col-md-12">
-                  <div class="form-check form-switch">
-                    <input class="form-check-input" type="checkbox" name="ai_detection_enabled" data-cam="${cam.id}">
-                    <label class="form-check-label">AI detection</label>
-                  </div>
+                  <div class="small text-secondary">Built-in AI is provided by Lycan Guard and needs no setup here.</div>
                 </div>
               </div>
             </div>

@@ -122,12 +122,13 @@ export async function init(ctx) {
 
       <div class="panel">
         <div class="section-head mb-3">
-          <div><h2>AI models</h2><p>Detection and segmentation models available to the server.</p></div>
-          <span class="badge-soft muted" id="aiStatusBadge">—</span>
+          <div><h2>Lycan Guard AI</h2><p>Built-in on-device intelligence for cameras, subjects and host health.</p></div>
+          <span class="badge-soft muted" id="guardAiBadge">—</span>
         </div>
-        <div class="kv-list" id="aiSummary"></div>
+        <div class="kv-list" id="guardAiSummary"></div>
         <hr class="hr-soft my-3">
-        <div class="readonly-grid" id="aiModelsList"></div>
+        <div class="readonly-grid" id="guardAiSubjects"></div>
+        <a class="btn btn-ghost btn-sm mt-3" href="/guard">Open Lycan Guard <i class="bi bi-arrow-right ms-1"></i></a>
       </div>
 
       <div class="panel">
@@ -423,48 +424,40 @@ export async function init(ctx) {
     }).join("");
   }
 
-  function renderAi(payload) {
-    const ai = payload.ai || {};
-    const enabled = Boolean(ai.enabled);
-    const loaded = Array.isArray(ai.loaded) ? ai.loaded : [];
-    const models = Array.isArray(ai.models) ? ai.models : [];
-    const files = Array.isArray(ai.files) ? ai.files : [];
-    const architectures = Array.isArray(ai.architectures) ? ai.architectures : [];
-    const badge = byId("aiStatusBadge");
+  function renderGuardAi(status) {
+    const badge = byId("guardAiBadge");
+    const summary = byId("guardAiSummary");
+    const subjects = byId("guardAiSubjects");
+    if (!summary || !subjects) return;
+    if (!status || !status.running) {
+      if (badge) {
+        badge.className = "badge-soft muted";
+        badge.innerHTML = '<span class="status-dot status-dot-muted"></span>Offline';
+      }
+      summary.innerHTML = kvRow("Lycan Guard", '<span class="text-warning">Not running</span>');
+      subjects.innerHTML = '<div class="feed-placeholder"><i class="bi bi-shield me-2"></i>Open the Guard tab to start the built-in AI.</div>';
+      return;
+    }
+    const ai = status.ai || {};
     if (badge) {
-      badge.className = `badge-soft ${enabled ? "ok" : "muted"}`;
-      badge.innerHTML = `<span class="status-dot status-dot-${enabled ? "ok" : "muted"}"></span>${enabled ? "ONNX available" : "Unavailable"}`;
+      badge.className = `badge-soft ${status.armed ? "ok" : "muted"}`;
+      badge.innerHTML = `<span class="status-dot status-dot-${status.armed ? "ok" : "muted"}"></span>${status.armed ? "Active" : "Disarmed"}`;
     }
-    byId("aiSummary").innerHTML = [
-      kvRow("Runtime", ai.onnxruntime
-        ? '<span class="badge-soft ok"><span class="status-dot status-dot-ok"></span>ONNX Runtime ready</span>'
-        : '<span class="badge-soft warning"><span class="status-dot status-dot-warn"></span>onnxruntime not installed</span>'),
-      kvRow("Models loaded", `${loaded.length}${loaded.length ? ` · ${loaded.map((name) => ctx.esc(name)).join(", ")}` : ""}`),
-      kvRow("Model folder", `<span class="mono">${ctx.esc(ai.models_dir || "—")}</span>`),
-      kvRow("Supported", architectures.map((item) => ctx.esc(item.name || item.id)).join(" · ") || "—"),
-      kvRow("Last error", ai.last_error ? `<span class="text-warning">${ctx.esc(ai.last_error)}</span>` : "None"),
+    summary.innerHTML = [
+      kvRow("Status", status.armed ? "Armed and watching" : "Disarmed"),
+      kvRow("Uptime", ctx.formatDuration(status.uptime_s || 0)),
+      kvRow("Last check", ctx.esc(String(status.last_check || "waiting").slice(0, 60))),
+      kvRow("On-device models", [
+        ai.identity ? "Image embedder" : "",
+        ai.howl ? "YAMNet howl" : "",
+        ai.vision ? "SmolVLM vision" : "",
+      ].filter(Boolean).join(" · ") || "—"),
+      kvRow("Local chat model", `<span class="mono">${ctx.esc(ai.chat_model || "—")}</span>`),
     ].join("");
-    const list = byId("aiModelsList");
-    if (!list) return;
-    const rows = [];
-    for (const model of models) {
-      const stats = model.stats || {};
-      const errorCount = Number(stats.error_count || 0);
-      rows.push(`<div class="readonly-item">
-        <div class="label">${ctx.esc(model.name || "model")} <span class="badge-soft info">${ctx.esc(model.architecture || "yolo")}</span></div>
-        <div class="value">${ctx.esc(model.task || "detection")} · ${Number(stats.inference_count || 0)} runs · ${Number(stats.average_latency_ms || 0).toFixed(1)} ms avg${errorCount ? ` · ${errorCount} errors` : ""}</div>
-      </div>`);
-    }
-    for (const file of files) {
-      if (file.loaded) continue;
-      rows.push(`<div class="readonly-item">
-        <div class="label">${ctx.esc(file.name || file.file)} <span class="badge-soft muted">not loaded</span></div>
-        <div class="value">${ctx.esc(file.architecture || "yolo")} · ${ctx.formatBytes(file.size_bytes || 0)}</div>
-      </div>`);
-    }
-    list.innerHTML = rows.length
-      ? rows.join("")
-      : '<div class="feed-placeholder"><i class="bi bi-robot me-2"></i>No AI models found in the models folder.</div>';
+    subjects.innerHTML = (status.dogs || []).map((dog) => `<div class="readonly-item">
+      <div class="label">${ctx.esc(dog.name || dog.id)} <span class="badge-soft ${dog.kind === "person" ? "info" : "muted"}">${ctx.esc(dog.kind === "person" ? "person" : "husky")}</span></div>
+      <div class="value">${ctx.esc(dog.state || "away")} · ${ctx.esc(dog.location || dog.camera || "-")}</div>
+    </div>`).join("");
   }
 
   function render(payload) {
@@ -472,7 +465,6 @@ export async function init(ctx) {
     renderHealth(payload);
     renderResources(payload);
     renderCameraMetrics(payload);
-    renderAi(payload);
     renderHost(payload);
     renderStorage(payload);
     renderNetwork({ network: payload.network, ddns: payload.ddns });
@@ -536,12 +528,21 @@ export async function init(ctx) {
     }
   }
 
+  async function loadGuardAi() {
+    try {
+      renderGuardAi(await ctx.api("/api/guard/status"));
+    } catch {
+      renderGuardAi(null);
+    }
+  }
+
   async function load(refresh = false) {
     const current = ++requestId;
     try {
       const payload = await ctx.api(`/api/system/info${refresh ? "?refresh=1" : ""}`);
       if (current !== requestId) return;
       render(payload);
+      loadGuardAi();
     } catch (error) {
       if (current !== requestId) return;
       ctx.toast(`Could not load system information: ${error.message}`, "danger");

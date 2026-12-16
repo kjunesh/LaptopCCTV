@@ -201,7 +201,7 @@ async function boot() {
   try {
     // Cache-bust page modules so dashboard updates are visible after a deploy.
     // Bump BUILD_TOKEN whenever static JS changes.
-    const BUILD_TOKEN = "system-health-2";
+    const BUILD_TOKEN = "guard-ai-panel-1";
     const module = await import(`${modulePath}?v=${BUILD_TOKEN}`);
     await module.init(shellContext());
   } catch (error) {
