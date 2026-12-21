@@ -1409,12 +1409,13 @@ body.menu-open #sidebarOpen i { transform: rotate(90deg); }
   .settings-layout { grid-template-columns: 1fr; }
   .settings-nav {
     position: static;
-    display: flex;
-    overflow-x: auto;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.25rem;
     padding: 0.4rem;
+    overflow: visible;
   }
-  .settings-nav button { width: auto; white-space: nowrap; }
+  .settings-nav button { width: 100%; white-space: normal; text-align: left; }
   .auth-shell { grid-template-columns: 1fr; }
 }
 

@@ -1275,12 +1275,14 @@ export async function init(ctx) {
       loadRecordingTimer();
       markDirty(false);
       loadNetwork(false);
-      showSection((location.hash || "#camera").slice(1), false);
     } catch (error) {
       errorBox.textContent = error.message;
       ctx.toast(`Could not load settings: ${error.message}`, "danger");
     } finally {
       loading = false;
+      // Always show a section, even when loading failed: otherwise every
+      // section stays display:none and the page looks blank.
+      showSection((location.hash || "#camera").slice(1), false);
     }
   }
 
