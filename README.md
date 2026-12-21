@@ -82,7 +82,7 @@ bundle is ~211 MB). To install:
 - **[Download Lycandrone-Server-Setup-3.0.0.exe](https://github.com/kjunesh/LaptopCCTV/releases/download/v3.0.0/Lycandrone-Server-Setup-3.0.0.exe)**
 - [Browse all releases](https://github.com/kjunesh/LaptopCCTV/releases/latest)
 
-SHA-256: `014FE73B01D4D112947C744521514247644BB29509D4F5DAB6E0891E99DC8566`
+SHA-256: `AA1CFBA78AFF65C9FE755D438CD7B82E41E834ADB6ECAC0EC22ACC013F75C73F`
 
 ## Features
 
