@@ -1,9 +1,10 @@
 # Lycandrone Server
 
 Turn a Windows 10/11 laptop with a built-in or USB webcam into a private,
-always-on CCTV camera. Lycandrone Server provides a low-latency live view with
-synchronized audio, local recording, motion alerts, a responsive web dashboard,
-and a Windows service that starts at boot without a signed-in user.
+always-on CCTV camera and AI guard for your pets and home. Lycandrone Server
+provides a low-latency live view with synchronized audio, local recording,
+motion alerts, an on-device guard that knows your pets, a responsive web
+dashboard, and a Windows service that starts at boot without a signed-in user.
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?logo=windows&logoColor=white)
