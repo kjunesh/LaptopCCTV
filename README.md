@@ -10,25 +10,61 @@ and a Windows service that starts at boot without a signed-in user.
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)
 [![Download installer](https://img.shields.io/badge/Download-Windows%20EXE-2ea44f?logo=github)](https://github.com/kjunesh/LaptopCCTV/releases/latest)
 
-> **Status:** Version 3.0.0. Multi-camera support (local, IP/RTSP, ONVIF, virtual), camera groups/profiles, AI-powered detection (YOLO), scheduling/automation, cloud backup (S3/FTP/WebDAV), webhook integrations, and a first-run multi-camera setup wizard. The application, dashboard, logo-themed UI, recording pipeline, WebSocket A/V, camera discovery, USB auto-fallback, online update checks, Windows service host and installer sources are included. The camera pipeline was validated with the built-in simulator, a real microphone and two physical cameras; validate webcam access on your target laptop, especially when running as a Windows service (see [Session 0](#known-limitations)).
+> **Status:** Version 3.0.0. Multi-camera support (up to four local, IP/RTSP and virtual cameras), camera groups/profiles, scheduling and automation, cloud backup (S3/FTP/WebDAV), webhook integrations, and a first-run multi-camera setup wizard. An optional [Lycan Guard](#lycan-guard-ai-and-messaging) extension adds on-device AI monitoring, subject identity and messaging. The application, dashboard, logo-themed UI, recording pipeline, WebSocket A/V, camera discovery, USB auto-fallback, online update checks, Windows service host and installer sources are included. The camera pipeline was validated with the built-in simulator, a real microphone and two physical cameras; validate webcam access on your target laptop, especially when running as a Windows service (see [Session 0](#known-limitations)).
 
-## Lycan Guard extension
+## Lycan Guard AI and messaging
 
-The dashboard includes a **Lycan Guard** tab — an optional extension that turns
-a Lycan voice-assistant install on the same host into an autonomous guard for
-the cameras. The guard watches two cameras for movement, listens to the live
-audio stream for howls (MediaPipe YAMNet), and accepts scripted triggers from a
-JSON file. The tab shows live status, arm/disarm and check controls, scripted
-dog triggers, the alert log, and a chat box where Lycan answers from the current
-guard state.
+The dashboard includes a **Lycan Guard** tab. When a Lycan installation runs on
+the same host, it becomes an autonomous guard for the cameras: it watches the
+feeds, listens to the audio, checks the host, and reports what needs attention.
+The guard is a separate application; this repository provides the dashboard,
+the proxy API and the alert delivery.
 
-The dashboard proxies `GET /api/guard/status|log|triggers` and
-`POST /api/guard/command|chat` to a loopback-only control API on
-`127.0.0.1:8090`. Mutating commands require the admin role and CSRF token.
-Guard alerts are written to `lycan-guard.log` in this application's logs folder
-(`<data_dir>\logs`), so they appear in the normal **Logs** page next to
-`app.log`. The guard itself is a separate Lycan installation; this repository
-only provides the dashboard integration.
+### AI capabilities
+
+| Capability | What it does |
+| --- | --- |
+| **GuardVision frame analysis** | A local vision-language model (SmolVLM2 500M by default) inspects snapshots on movement and on a slow patrol, then returns a structured `[ALERT]` with priority, category, camera, location and observation. Replies are validated deterministically; a frame with nothing notable is dropped instead of turned into an alert, and the timestamp always comes from the server clock. |
+| **Subject identity** | A lightweight MediaPipe image embedder compares snapshots with enrolled reference photos, so the guard knows which husky or known person is in frame and uses their names. |
+| **Dog and person memory** | Enrolled subjects (name, colour, description, references) are persisted in the guard trigger file and anchor every AI prompt, which stops a small model from inventing extra dogs. |
+| **Howl and bark detection** | The live 16 kHz audio stream is classified on-device with MediaPipe YAMNet; configured dog vocalisations (howl, bark, yip) raise an audio alert. |
+| **Location tracking** | Camera snapshots are polled to keep a present/away state per subject; new sightings and disappearances become alerts. |
+| **Host health checks** | CPU, RAM, disk, network, camera health, recording, alert counters and storage are read from this app's own APIs, with configurable thresholds. |
+| **Local phrasing** | A small local LLM turns raw findings into one short alert. If the model is busy, deterministic text is used instead. |
+
+Everything runs on the machine: frames, audio and text are not uploaded to a
+cloud AI service. Inference is CPU-only and sized for a 4 GB host; the vision
+model starts on demand and stops after an idle timeout.
+
+### Messaging
+
+Guard alerts and camera motion alerts share one delivery service:
+
+- **WhatsApp webhook** – a signed JSON event
+  (`X-Lycandrone-Signature: sha256=<hmac>`) with the message, dashboard link and
+  optional base64 snapshot is POSTed to your automation endpoint (n8n, Home
+  Assistant, make.com) or a local bridge that sends from your own WhatsApp
+  account.
+- **Telegram** – bot message or photo to a chat, group or channel.
+- **Email** – SMTP with STARTTLS, SSL or none, with an optional inline snapshot.
+- **Local speech** – the guard can speak alerts through the host speakers.
+- **Guard chat** – the Lycan Guard tab has a chat box that answers from the
+  current guard state.
+
+Delivery is asynchronous, shares one alert cooldown (Critical alerts bypass
+it), and WhatsApp webhook posts retry once on transient errors (connection
+drops, timeouts, HTTP 408/425/429/5xx) so a bridge reconnect does not lose the
+alert. Configure channels in **Settings → Alerts** and use **Send test** to
+verify each one.
+
+### Dashboard integration
+
+The dashboard proxies the guard's loopback-only control API on
+`127.0.0.1:8090`: `GET /api/guard/status|log|system|triggers|report` and
+`POST /api/guard/command|chat|enroll|identify|train|subject|cameras|alert`.
+Mutating calls require the admin role and a CSRF token. Guard alerts are
+written to `lycan-guard.log` in `<data_dir>\logs`, so they appear in the
+**Logs** page next to `app.log`.
 
 ## Download installer
 
@@ -39,7 +75,7 @@ bundle is ~211 MB). To install:
 - **[Download Lycandrone-Server-Setup-3.0.0.exe](https://github.com/kjunesh/LaptopCCTV/releases/download/v3.0.0/Lycandrone-Server-Setup-3.0.0.exe)**
 - [Browse all releases](https://github.com/kjunesh/LaptopCCTV/releases/latest)
 
-SHA-256: `AB38758169F4588A647465D65D73F56FCA04D83E57CE35A211FE9F19722CE5E4`
+SHA-256: `3548671A4E6C4DD9775852A02A0A313EC1A1762D35677B75D1B0E0341E6D479B`
 
 ## Features
 
@@ -47,9 +83,12 @@ SHA-256: `AB38758169F4588A647465D65D73F56FCA04D83E57CE35A211FE9F19722CE5E4`
   optional 16 kHz PCM audio, profile switching (`hi` / `lo`) and an MJPEG
   fallback for external players. Up to four cameras share one WebSocket
   connection and are laid out automatically in the live grid.
-- **Multi-camera** – use built-in, USB and network cameras together. Each
-  enabled camera records, raises motion events and appears in Live view;
-  live audio and talkback stay with the primary camera.
+- **Multi-camera** – use built-in, USB and network cameras together, up to
+  four in total. Each enabled camera records, raises motion events and appears
+  in Live view; live audio and talkback stay with the primary camera.
+- **Lycan Guard AI** – optional on-device guard with vision-language frame
+  analysis, subject identity, howl detection, location tracking, host checks
+  and a guard chat. See [Lycan Guard AI and messaging](#lycan-guard-ai-and-messaging).
 - **Camera discovery** – a **Detect cameras** button lists built-in and USB
   devices with their DirectShow source numbers. If a configured index is
   missing (for example after moving a USB camera to another port), the server
@@ -70,7 +109,9 @@ SHA-256: `AB38758169F4588A647465D65D73F56FCA04D83E57CE35A211FE9F19722CE5E4`
 - **Security** – bcrypt password hashing, database-backed sessions, HttpOnly
   cookies, CSRF protection, login rate limiting, optional IP/CIDR allow-list,
   first-run setup token, security headers and TLS support.
-- **Alerts** – optional Telegram and SMTP email notifications with snapshots.
+- **Alerts** – Telegram, SMTP email and signed WhatsApp webhook notifications
+  with snapshots, cooldowns, Critical-priority bypass and one retry for
+  transient webhook failures.
 - **Remote access** – LAN URLs, public IP discovery, QR code, DuckDNS/No-IP/
   custom DDNS and optional TLS certificates.
 - **Monitoring** – CPU, process, memory, disk, network throughput, camera
@@ -87,7 +128,7 @@ SHA-256: `AB38758169F4588A647465D65D73F56FCA04D83E57CE35A211FE9F19722CE5E4`
 | --- | --- |
 | Operating system | Windows 10 or Windows 11, 64-bit |
 | Python | 3.12.x, 64-bit |
-| Camera | One or two built-in/USB UVC cameras (DirectShow/MSMF) |
+| Camera | Up to four built-in/USB UVC cameras (DirectShow/MSMF) and/or IP RTSP/HTTP sources |
 | Microphone | Optional; any Windows capture device |
 | Disk | ~1 GB for the app and dependencies, plus recording space |
 | Browser | Current Chrome, Edge, Firefox or Safari |
@@ -208,6 +249,9 @@ Browser (dashboard / WebSocket) ── HTTPS ── FastAPI + uvicorn
   attempts and audit logs. Files stay on local disk.
 - The Windows service runs the same app in-process with uvicorn, without a
   console window.
+- The optional Lycan Guard runs beside the app, reads the camera API, and posts
+  findings back through `/api/guard/alert`, so guard alerts use the same
+  Telegram/email/WhatsApp delivery as motion alerts.
 
 ## Project layout
 
@@ -257,8 +301,8 @@ Startup-only values live in `config/config.json`:
 
 Everything else is validated JSON in SQLite and managed from **Settings**:
 camera resolution/fps/JPEG quality, audio device, recording mode/retention,
-motion sensitivity, IP allow-list, session lifetime, Telegram/email alerts and
-DDNS. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for every field.
+motion sensitivity, IP allow-list, session lifetime, Telegram/email/WhatsApp
+alerts and DDNS. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md) for every field.
 
 Environment overrides use the `LAPTOP_CCTV_` prefix: `HOST`, `PORT`, `DATA_DIR`,
 `DATABASE_URL`, `LOG_LEVEL`, `PUBLIC_URL`, `TRUST_PROXY`, `TLS_ENABLED`,
