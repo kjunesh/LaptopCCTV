@@ -355,6 +355,9 @@ export async function init(ctx) {
                 <div class="form-text">Detected Windows recording devices.</div>
               </div>
               ${numField("audio.gain_db", "Software gain (dB)", -20, 20, 0.5, "Positive values amplify quiet microphones.", "float")}
+              ${numField("audio.high_pass_hz", "Low-cut filter (Hz)", 0, 500, 10, "Removes fan and rumble below this frequency. 150 is a good default; 0 disables.", "int")}
+              ${checkField("audio.noise_gate_enabled", "Noise gate", "Softens steady hiss between sounds instead of amplifying it.", "col-sm-6 col-xl-4")}
+              ${numField("audio.noise_gate_threshold_db", "Gate threshold (dB)", -80, -10, 1, "Blocks quieter than this are attenuated. -40 is a good start.", "float")}
             </div>
             <hr class="hr-soft my-3">
             <div class="readonly-grid" id="audioStatusGrid"></div>

@@ -1,9 +1,10 @@
 """Microphone capture, live PCM packets and WAV sinks for recordings.
 
-Audio is captured at the device's native rate, resampled to 16 kHz mono PCM16
-once, then fanned out to (a) WebSocket live viewers and (b) WAV sinks owned by
-the recorder.  Timestamps come from the same monotonic clock as video frames so
-the two streams can be aligned by the browser and by ffmpeg at finalization.
+Audio is captured at the device's native rate, cleaned up (low-cut, anti-alias,
+resample, gate) and emitted as 16 kHz mono PCM16 once, then fanned out to
+(a) WebSocket live viewers and (b) WAV sinks owned by the recorder.  Timestamps
+come from the same monotonic clock as video frames so the two streams can be
+aligned by the browser and by ffmpeg at finalization.
 """
 
 from __future__ import annotations
@@ -192,6 +193,13 @@ class AudioManager:
         self._capture_rate = 0
         self._last_packet_at = 0.0
         self._packets_sent = 0
+        self._hp_low1 = 0.0
+        self._hp_low2 = 0.0
+        self._hp_key: tuple[int, int] = (0, 0)
+        self._aa_taps: Optional[np.ndarray] = None
+        self._aa_rate = 0
+        self._aa_tail: Optional[np.ndarray] = None
+        self._gate_gain = 1.0
 
     # ------------------------------------------------------------- lifecycle
     def configure(self, settings: AudioSettings) -> None:
@@ -233,6 +241,13 @@ class AudioManager:
             return False
 
         self._stop.clear()
+        self._hp_key = (0, 0)
+        self._hp_low1 = 0.0
+        self._hp_low2 = 0.0
+        self._aa_rate = 0
+        self._aa_taps = None
+        self._aa_tail = None
+        self._gate_gain = 1.0
         self._worker = threading.Thread(target=self._worker_loop, name="audio-worker", daemon=True)
         self._worker.start()
 
@@ -363,17 +378,107 @@ class AudioManager:
         samples = np.frombuffer(data, dtype=np.int16)
         if samples.size == 0:
             return b""
+        signal = samples.astype(np.float32)
+        signal = self._high_pass(signal, rate)
         if rate != LIVE_SAMPLE_RATE:
-            duration = samples.size / float(rate)
+            signal = self._anti_alias(signal, rate)
+            duration = signal.size / float(rate)
             target = max(1, int(duration * LIVE_SAMPLE_RATE))
-            old_axis = np.linspace(0.0, 1.0, samples.size, endpoint=False)
+            old_axis = np.linspace(0.0, 1.0, signal.size, endpoint=False)
             new_axis = np.linspace(0.0, 1.0, target, endpoint=False)
-            resampled = np.interp(new_axis, old_axis, samples.astype(np.float32))
+            resampled = np.interp(new_axis, old_axis, signal)
         else:
-            resampled = samples.astype(np.float32)
+            resampled = signal
         if abs(gain_db) > 0.01:
             resampled = resampled * (10.0 ** (gain_db / 20.0))
+        resampled = self._noise_gate(resampled, LIVE_SAMPLE_RATE)
         return np.clip(resampled, -32768, 32767).astype(np.int16).tobytes()
+
+    def _high_pass(self, signal: np.ndarray, rate: int) -> np.ndarray:
+        """Two cascaded one-pole high-pass stages (about 12 dB/octave).
+
+        Removes the fan/rumble energy that dominates a laptop microphone and
+        stops it from masking speech.
+        """
+
+        cutoff = int(self._settings.high_pass_hz or 0)
+        if cutoff <= 0 or rate <= 0:
+            return signal
+        key = (rate, cutoff)
+        if key != self._hp_key:
+            self._hp_key = key
+            self._hp_alpha = float(np.exp(-2.0 * np.pi * cutoff / rate))
+            self._hp_low1 = 0.0
+            self._hp_low2 = 0.0
+        alpha = self._hp_alpha
+        one_minus = 1.0 - alpha
+        low1 = self._hp_low1
+        low2 = self._hp_low2
+        output = np.empty_like(signal)
+        for index, sample in enumerate(signal):
+            low1 += one_minus * (sample - low1)
+            high = sample - low1
+            low2 += one_minus * (high - low2)
+            output[index] = high - low2
+        self._hp_low1 = low1
+        self._hp_low2 = low2
+        return output
+
+    def _anti_alias(self, signal: np.ndarray, rate: int) -> np.ndarray:
+        """Low-pass before decimation so high frequencies do not alias."""
+
+        if rate <= LIVE_SAMPLE_RATE or signal.size == 0:
+            return signal
+        if self._aa_rate != rate or self._aa_taps is None:
+            taps = 31
+            cutoff = min(7000.0, rate * 0.45)
+            n = np.arange(taps) - (taps - 1) / 2.0
+            sinc = np.sinc(2.0 * cutoff / rate * n) * (2.0 * cutoff / rate)
+            window = np.blackman(taps)
+            kernel = (sinc * window).astype(np.float32)
+            kernel /= kernel.sum()
+            self._aa_taps = kernel
+            self._aa_rate = rate
+            self._aa_tail = np.zeros(taps - 1, dtype=np.float32)
+        kernel = self._aa_taps
+        tail = self._aa_tail if self._aa_tail is not None else np.zeros(kernel.size - 1, dtype=np.float32)
+        padded = np.concatenate([tail, signal])
+        filtered = np.convolve(padded, kernel, mode="valid")
+        self._aa_tail = padded[-(kernel.size - 1):]
+        return filtered.astype(np.float32)
+
+    def _noise_gate(self, signal: np.ndarray, rate: int) -> np.ndarray:
+        """Gentle downward expander for steady hiss between sounds."""
+
+        if not self._settings.noise_gate_enabled or signal.size == 0 or rate <= 0:
+            return signal
+        threshold = float(self._settings.noise_gate_threshold_db)
+        attenuation = 10.0 ** (-12.0 / 20.0)
+        block = max(1, rate // 100)  # 10 ms blocks
+        blocks = signal.size // block
+        if blocks == 0:
+            return signal
+        frames = signal[: blocks * block].reshape(blocks, block).astype(np.float32)
+        rms = np.sqrt(np.mean(frames ** 2, axis=1)) / 32768.0
+        levels = 20.0 * np.log10(np.maximum(rms, 1e-6))
+        targets = np.where(levels < threshold, attenuation, 1.0)
+        gains = np.empty(blocks, dtype=np.float32)
+        gain = self._gate_gain
+        for index, target in enumerate(targets):
+            coefficient = 0.6 if target > gain else 0.06
+            gain += (float(target) - gain) * coefficient
+            gains[index] = gain
+        output = np.empty(blocks * block, dtype=np.float32)
+        previous = self._gate_gain
+        for index in range(blocks):
+            ramp = np.linspace(previous, gains[index], block, endpoint=False, dtype=np.float32)
+            output[index * block:(index + 1) * block] = frames[index] * ramp
+            previous = gains[index]
+        self._gate_gain = previous
+        if signal.size > blocks * block:
+            tail = signal[blocks * block:] * previous
+            return np.concatenate([output, tail])
+        return output
 
     # ------------------------------------------------------------------ sinks
     def add_sink(self, sink: WaveSink) -> None:

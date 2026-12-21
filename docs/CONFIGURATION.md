@@ -159,11 +159,15 @@ and `cameras.camera4` in the same settings map.
 | `live_enabled` | `true` | bool | Offer audio in the live WebSocket when `enabled` is true. |
 | `device` | `""` | device name or index as returned by `sounddevice` | Empty uses the Windows default input device. |
 | `gain_db` | `0` | -20 to 20 | Software gain applied to PCM samples. |
+| `high_pass_hz` | `150` | 0 to 500 | Low-cut filter that removes fan/rumble. `0` disables it. |
+| `noise_gate_enabled` | `true` | bool | Downward expander that softens steady hiss between sounds. |
+| `noise_gate_threshold_db` | `-40` | -80 to -10 | Blocks below this level are attenuated by 12 dB. |
 
-Audio is captured as 16 kHz mono PCM16. The recorder stores a temporary WAV
-sidecar and the finalizer muxes it into the MP4 as AAC-LC. If no working input
-device is available, video recording continues without audio and the log
-records the error.
+Audio is captured at the device rate, cleaned up (low-cut, anti-alias,
+resample to 16 kHz, noise gate) and emitted as 16 kHz mono PCM16. The recorder
+stores a temporary WAV sidecar and the finalizer muxes it into the MP4 as
+AAC-LC. If no working input device is available, video recording continues
+without audio and the log records the error.
 
 ### `recording`
 

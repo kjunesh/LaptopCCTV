@@ -180,6 +180,9 @@ class AudioSettings(BaseModel):
     live_enabled: bool = True
     device: str = ""
     gain_db: float = Field(0, ge=-20, le=20)
+    high_pass_hz: int = Field(150, ge=0, le=500)
+    noise_gate_enabled: bool = True
+    noise_gate_threshold_db: float = Field(-40, ge=-80, le=-10)
 
     @field_validator("device")
     @classmethod
