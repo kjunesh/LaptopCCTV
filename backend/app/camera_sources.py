@@ -37,6 +37,19 @@ _METRICS_HISTORY = 60
 _ERROR_HISTORY = 20
 
 
+def _redact_url(url: str) -> str:
+    """Hide credentials before a stream URL reaches logs or the UI."""
+
+    try:
+        parsed = urlparse(str(url or ""))
+    except ValueError:
+        return str(url or "")
+    if not parsed.netloc or "@" not in parsed.netloc:
+        return str(url or "")
+    host = parsed.netloc.rsplit("@", 1)[-1]
+    return parsed._replace(netloc=f"***@{host}").geturl()
+
+
 class CameraType(Enum):
     LOCAL = "local"
     IP = "ip"
@@ -1047,11 +1060,37 @@ class IPCameraSource(CameraSource):
         super().__init__(info, settings, motion_settings, camera_index=camera_index)
         self._capture: Optional[cv2.VideoCapture] = None
         self._rtsp_url = settings.source
+        self._onvif_config: dict = dict(getattr(settings, "onvif_config", None) or {})
+        self._resolved_url: Optional[str] = None
+        self._onvif_attempted = 0.0
         self._reconnect_delay = 5.0
         self._last_reconnect = 0.0
         self._tcp_transport = True
         self._buffer_size = 1
         self._timeout_ms = 5000
+
+    def _stream_url(self) -> str:
+        """Resolve the ONVIF profile to an RTSP URI once, then reuse it."""
+
+        if self._resolved_url:
+            return self._resolved_url
+        if not self._onvif_config:
+            return self._rtsp_url
+        now = time.monotonic()
+        if now - self._onvif_attempted < 60.0:
+            return self._rtsp_url
+        self._onvif_attempted = now
+        from .onvif import resolve_stream_uri
+
+        try:
+            uri = resolve_stream_uri(self._onvif_config)
+        except Exception as exc:  # noqa: BLE001 - fall back to the stored URL
+            LOG.warning("ONVIF stream resolution failed for %s: %s", self.info.id, exc)
+            return self._rtsp_url
+        if uri:
+            self._resolved_url = uri
+            LOG.info("IP Camera %s resolved ONVIF profile to %s", self.info.id, _redact_url(uri))
+        return self._resolved_url or self._rtsp_url
 
     def _is_capture_open(self) -> bool:
         return self._capture is not None and self._capture.isOpened()
@@ -1066,12 +1105,13 @@ class IPCameraSource(CameraSource):
 
     def _open_capture(self) -> bool:
         cap = None
+        url = self._stream_url()
         try:
-            if not self._rtsp_url:
+            if not url:
                 self._set_error("No RTSP/HTTP URL configured")
                 return False
 
-            cap = cv2.VideoCapture(self._rtsp_url, cv2.CAP_FFMPEG)
+            cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG)
             if not cap.isOpened():
                 raise RuntimeError("Failed to open RTSP stream")
 
@@ -1100,7 +1140,7 @@ class IPCameraSource(CameraSource):
 
             with self._lock:
                 self._capture = cap
-                self._active_source = self._rtsp_url
+                self._active_source = url
                 self._fallback_active = False
                 self._actual_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or test.shape[1])
                 self._actual_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or test.shape[0])
@@ -1110,14 +1150,14 @@ class IPCameraSource(CameraSource):
             LOG.info(
                 "IP Camera %s opened: %s (%sx%s)",
                 self.info.id,
-                self._rtsp_url,
+                _redact_url(url),
                 self._actual_width,
                 self._actual_height,
             )
             return True
 
         except Exception as exc:
-            self._set_error(f"Failed to open IP camera {self._rtsp_url}: {exc}")
+            self._set_error(f"Failed to open IP camera {_redact_url(url)}: {exc}")
             if cap is not None:
                 try:
                     cap.release()

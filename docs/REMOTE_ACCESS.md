@@ -40,8 +40,68 @@ http://<vpn-ip>:8080/
 ```
 
 No port forwarding is needed and nothing is exposed to the public internet.
-Tailscale can also provide HTTPS names through its own certificate feature; in
-that case set `public_url` and `allowed_hosts` accordingly.
+
+### Tailscale
+
+Tailscale builds an encrypted WireGuard mesh between your devices. It works on
+a normal home network, a shared office LAN, or a fully private setup where
+only your own machines can talk to each other.
+
+1. Install Tailscale on the CCTV laptop and on every phone or computer that
+   should view the dashboard, and sign them into the same tailnet.
+2. Check the address with `tailscale status`. MagicDNS gives a stable name such
+   as `lycansrvr.tailf4b857.ts.net`.
+3. Open `https://<machine>.<tailnet>.ts.net:8080/` (this deployment uses
+   `https://lycansrvr.tailf4b857.ts.net:8080`).
+4. For HTTPS, run `tailscale cert <machine>.<tailnet>.ts.net`, point
+   `tls.certfile` / `tls.keyfile` at the files it creates, set `public_url` to
+   the HTTPS name and add that name to `allowed_hosts` (or keep `*`).
+5. If you use **Settings → Security → IP allow-list**, include the Tailscale
+   range `100.64.0.0/10` so tailnet clients are not locked out.
+
+Nothing listens on the public internet: the dashboard is only reachable from
+devices in your tailnet.
+
+#### Closed environments (no internet)
+
+Tailscale normally reaches a coordination server to exchange keys. In an
+isolated network:
+
+- Use a self-hosted control server such as **Headscale**, or use plain
+  **WireGuard** (no coordination server at all).
+- Peers on the same LAN still connect directly. Tailscale falls back to DERP
+  relays only when NAT traversal fails; the traffic stays encrypted either
+  way.
+- To reach cameras on a separate VLAN, enable a **subnet router**:
+  `tailscale up --advertise-routes=192.168.50.0/24`, then approve the route in
+  the admin console. Advertise only the ranges you need.
+- An **exit node** routes a client's internet traffic through another device;
+  it is not needed for the dashboard.
+
+#### Personal network
+
+- Use MagicDNS names instead of memorising IPs, and the phone apps for quick
+  checks when you are away.
+- Share a single device with family (`tailscale share`) instead of adding them
+  to the whole tailnet.
+- Use **ACLs** to allow only TCP 8080 to the CCTV host for viewer devices.
+- Never use **Tailscale Funnel** for the dashboard: Funnel publishes it to the
+  whole internet. Plain tailnet access (or Serve) stays private.
+
+#### Scalability
+
+- Tailscale adds no per-camera cost; the work is network bandwidth.
+- Direct connections carry video peer-to-peer. Every viewer consumes the CCTV
+  host's upload bandwidth, so more viewers need more upstream.
+- If `tailscale status` shows a `relay` instead of `direct`, video goes through
+  a shared DERP relay and will be slower. Fix NAT/UPnP or place a subnet router
+  nearby.
+- Disable key expiry on the server device (or re-authenticate when it expires)
+  so a remote dashboard does not suddenly disappear.
+- Hundreds of tailnet devices are fine. The bottleneck is the laptop's CPU and
+  upload, not Tailscale - see the camera scalability table in
+  [HARDWARE.md](HARDWARE.md#scalability).
+
 
 ## 4. Port forwarding
 

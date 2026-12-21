@@ -267,8 +267,8 @@ credentials or private recordings.
 
 - Session 0 camera/microphone access is driver-dependent.
 - Up to four cameras are supported. Each has its own recorder and motion
-  pipeline; live audio and talkback stay with the primary camera. ONVIF is not
-  implemented.
+  pipeline; live audio and talkback stay with the primary camera. ONVIF
+  discovery and stream selection are supported; PTZ is not exposed.
 - No automatic Let's Encrypt issuance.
 - No built-in 2FA.
 - Alert/DDNS secrets are masked but not encrypted at rest.

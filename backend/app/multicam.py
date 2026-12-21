@@ -594,74 +594,41 @@ class MultiCameraManager:
             for d in devices
         ]
 
-    def discover_onvif_cameras(self, timeout: float = 5.0) -> list[OnvifDevice]:
+    def discover_onvif_cameras(
+        self,
+        timeout: float = 5.0,
+        username: str = "",
+        password: str = "",
+        probe_devices: bool = False,
+    ) -> list[OnvifDevice]:
         """Discover ONVIF cameras on the network using WS-Discovery."""
-        devices = []
-        try:
-            from wsdiscovery.discovery import ThreadedWSDiscovery as WSDiscovery
-            from wsdiscovery import QName, Scope
-        except ImportError:
-            LOG.warning("wsdiscovery not available, ONVIF discovery disabled")
-            return devices
 
-        wsd = WSDiscovery()
-        try:
-            wsd.start()
-        except Exception as exc:
-            LOG.exception("Could not start ONVIF discovery: %s", exc)
-            return devices
-        try:
-            try:
-                services = wsd.searchServices(
-                    types=[QName("http://www.onvif.org/ver10/device/wsdl", "Device")],
-                    scopes=None,
-                    timeout=timeout
+        from .onvif import OnvifDevice as OnvifClientDevice
+        from .onvif import OnvifDiscovery
+
+        found = OnvifDiscovery(timeout=timeout).discover(
+            username,
+            password,
+            probe_devices=probe_devices,
+        )
+        devices: list[OnvifDevice] = []
+        for device in found:
+            devices.append(
+                OnvifDevice(
+                    address=device.address,
+                    port=device.port,
+                    username="",
+                    password="",
+                    name=device.name or f"ONVIF Camera {device.address}",
+                    manufacturer=device.manufacturer,
+                    model=device.model,
+                    firmware=device.firmware,
+                    serial=device.serial,
+                    profiles=device.profiles,
+                    ptz_support=device.ptz_support,
+                    xaddr=device.xaddr,
                 )
-            except Exception as exc:
-                LOG.exception("ONVIF WS-Discovery search failed: %s", exc)
-                return devices
-            for service in services:
-                xaddr = service.getXAddrs()[0] if service.getXAddrs() else ""
-                try:
-                    from onvif import ONVIFCamera
-                    parsed = urlparse(xaddr)
-                    cam = ONVIFCamera(
-                        parsed.hostname,
-                        parsed.port or 80,
-                        "", "",  # Will use anonymous
-                        wsdl_dir=None
-                    )
-                    info = cam.devicemgmt.GetDeviceInformation()
-                    profiles = cam.media.GetProfiles()
-                    ptz_support = False
-                    try:
-                        cam.ptz.GetConfigurations()
-                        ptz_support = True
-                    except Exception:
-                        pass
-
-                    devices.append(OnvifDevice(
-                        address=parsed.hostname,
-                        port=parsed.port or 80,
-                        username="",
-                        password="",
-                        name=info.Name or f"ONVIF Camera {parsed.hostname}",
-                        manufacturer=info.Manufacturer,
-                        model=info.Model,
-                        firmware=info.FirmwareVersion,
-                        serial=info.SerialNumber,
-                        profiles=[{"token": p.token, "name": p.Name} for p in profiles],
-                        ptz_support=ptz_support,
-                        xaddr=xaddr,
-                    ))
-                except Exception as exc:
-                    LOG.debug("Failed to query ONVIF device %s: %s", xaddr, exc)
-        finally:
-            try:
-                wsd.stop()
-            except Exception:
-                LOG.debug("ONVIF discovery shutdown failed", exc_info=True)
-
+            )
         return devices
 
     def test_camera_source(self, type: CameraType, source: str, backend: CameraBackend = CameraBackend.AUTO) -> dict:

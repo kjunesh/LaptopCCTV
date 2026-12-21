@@ -220,8 +220,10 @@ same origin with `no-store`.
 - **More cameras / per-camera recording:** extend the dual-camera wiring with a
   camera registry keyed by name, one `CameraManager` per source and, if
   needed, one `Recorder` per camera with per-camera storage policies.
-- **ONVIF:** discovery and PTZ would sit beside the RTSP capture path; the
-  current code accepts RTSP URLs but does not speak ONVIF.
+- **ONVIF:** `backend/app/onvif.py` speaks WS-Discovery plus the media service
+  (GetProfiles/GetStreamUri) with WS-Security or HTTP digest auth. The resolved
+  RTSP URI feeds the normal `IPCameraSource`; `onvif_config` lets a camera
+  re-resolve its profile at open time. PTZ is not exposed in the UI.
 
 ## Operational limits
 

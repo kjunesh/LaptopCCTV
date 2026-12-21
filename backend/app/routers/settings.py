@@ -151,6 +151,60 @@ def camera_devices(
     }
 
 
+@router.post("/api/camera/onvif/discover")
+def onvif_discover(
+    request: Request,
+    payload: dict[str, Any] = Body(default={}),
+    _user: AuthContext = Depends(require_admin_csrf),
+) -> dict[str, Any]:
+    """Find ONVIF cameras on the LAN with WS-Discovery."""
+
+    services = get_services(request)
+    timeout = max(1.0, min(15.0, float(payload.get("timeout") or 4)))
+    devices = services.multi_cam.discover_onvif_cameras(timeout=timeout)
+    return {
+        "ok": True,
+        "devices": [
+            {
+                "address": device.address,
+                "port": device.port,
+                "xaddr": device.xaddr,
+                "name": device.name,
+                "manufacturer": device.manufacturer,
+                "model": device.model,
+            }
+            for device in devices
+        ],
+    }
+
+
+@router.post("/api/camera/onvif/probe")
+def onvif_probe(
+    payload: dict[str, Any] = Body(...),
+    _user: AuthContext = Depends(require_admin_csrf),
+) -> dict[str, Any]:
+    """Read an ONVIF device's media profiles and resolve their RTSP URIs."""
+
+    from ..onvif import probe
+
+    try:
+        device = probe(
+            xaddr=str(payload.get("xaddr") or ""),
+            host=str(payload.get("host") or ""),
+            port=int(payload.get("port") or 0),
+            scheme=str(payload.get("scheme") or "http"),
+            username=str(payload.get("username") or ""),
+            password=str(payload.get("password") or ""),
+            timeout=max(1.0, min(20.0, float(payload.get("timeout") or 6))),
+            insecure=bool(payload.get("insecure")),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"ok": True, "device": device.to_dict()}
+
+
 @router.post("/api/camera/restart")
 def restart_camera(
     request: Request,

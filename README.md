@@ -120,7 +120,8 @@ SHA-256: `3548671A4E6C4DD9775852A02A0A313EC1A1762D35677B75D1B0E0341E6D479B`
   with snapshots, cooldowns, Critical-priority bypass and one retry for
   transient webhook failures.
 - **Remote access** – LAN URLs, public IP discovery, QR code, DuckDNS/No-IP/
-  custom DDNS and optional TLS certificates.
+  custom DDNS and optional TLS certificates, or a private VPN such as
+  Tailscale/WireGuard (including closed environments and subnet routing).
 - **Monitoring** – CPU, process, memory, disk, network throughput, camera
   health, audio state, recorder queue, viewer count, uptime and storage use.
 - **Windows service** – automatic startup at boot, restart-on-failure and
@@ -385,7 +386,9 @@ Interactive OpenAPI docs are disabled by default. Start with
   camera records, detects motion and raises alerts with its own pipeline;
   live audio and talkback stay with the primary camera. All cameras must use
   different sources and share the laptop's USB/CPU budget.
-- **ONVIF:** not implemented; RTSP/HTTP sources are supported as camera input.
+- **ONVIF:** network cameras can be discovered and added with ONVIF
+  (WS-Discovery, media profiles and RTSP stream URIs). PTZ control is not
+  exposed in the dashboard.
 
 ## Documentation
 

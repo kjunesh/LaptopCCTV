@@ -128,11 +128,12 @@ If the camera does not open:
 5. Use `simulator` to confirm the rest of the pipeline while troubleshooting
    hardware.
 
-Network cameras: set `source` to an RTSP URL such as
-`rtsp://user:pass@192.168.1.50:554/stream1`. Put credentials in the URL only on
-a trusted LAN; the URL is stored in the database and displayed in the settings
-API. Prefer a camera account limited to streaming. ONVIF discovery/PTZ is not
-implemented.
+Network cameras: use the ONVIF panel in **Settings → Camera** to discover a
+camera, read its media profiles and assign a stream to a camera slot. The
+dashboard stores the resolved RTSP URL (with credentials) in `source`; the URL
+is stored in the database and displayed in the settings API, so prefer a
+camera account limited to streaming. You can also paste an RTSP URL such as
+`rtsp://user:pass@192.168.1.50:554/stream1` directly. PTZ is not exposed.
 
 ### Using multiple cameras
 

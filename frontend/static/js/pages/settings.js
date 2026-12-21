@@ -111,6 +111,7 @@ function extraCameraSection(camId, label) {
       <button class="btn btn-ghost btn-sm" type="button" data-restart-camera="${camId}"><i class="bi bi-arrow-repeat me-2"></i>Restart ${label.toLowerCase()}</button>
     </div>
     <div class="row g-3">
+      <input type="hidden" data-setting="${p}.type" data-type="str">
       ${checkField(`${p}.enabled`, `Enable ${label.toLowerCase()}`, "Starts this camera for live view, recording and motion detection.", "col-sm-6 col-xl-3")}
       ${textField(`${p}.name`, "Camera name", "Shown in Live view, recordings and alerts.", label)}
       ${textField(`${p}.source`, "Video source", "A different device index from the other cameras, an RTSP/HTTP URL, or simulator.", "2")}
@@ -217,6 +218,17 @@ export async function init(ctx) {
               </div>
               <div class="camera-device-list mt-2" id="cameraDeviceList"></div>
             </div>
+            <div class="camera-discovery mb-3">
+              <div class="d-flex flex-wrap align-items-center gap-2">
+                <button class="btn btn-ghost btn-sm" type="button" id="onvifDetectBtn"><i class="bi bi-broadcast me-2"></i>Detect ONVIF</button>
+                <input class="form-control form-control-sm" id="onvifUser" type="text" placeholder="ONVIF username" autocomplete="off" style="max-width:180px">
+                <input class="form-control form-control-sm" id="onvifPass" type="password" placeholder="ONVIF password" autocomplete="off" style="max-width:180px">
+                <span class="small text-muted-soft" id="onvifStatus">Find network cameras and their RTSP streams.</span>
+              </div>
+              <div class="camera-device-list mt-2" id="onvifDeviceList"></div>
+            </div>
+            <input type="hidden" data-setting="camera.type" data-type="str">
+            <input type="hidden" data-setting="secondary_camera.type" data-type="str">
             <div class="row g-3">
               ${textField("camera.name", "Camera name", "Shown in the dashboard, recordings and alerts.", "Front Door")}
               ${textField("camera.source", "Video source", "0 = default webcam, 1+ = USB cameras, an RTSP/HTTP URL, or simulator.", "0")}
@@ -836,12 +848,150 @@ export async function init(ctx) {
     }
     sourceInput.value = String(index);
     if (enabledInput) enabledInput.checked = true;
+    const typeInput = form.querySelector(`[data-setting="${chosen.path}.type"]`);
+    if (typeInput) typeInput.value = "local";
     markDirty(true);
     showSection("camera");
     ctx.toast(
       `Source ${index} selected for the ${chosen.label} camera. Save changes to apply.`,
       "info"
     );
+  }
+
+  function onvifTargets() {
+    return [
+      { id: "primary", label: "primary", path: "camera" },
+      { id: "secondary", label: "secondary", path: "secondary_camera" },
+      ...EXTRA_CAMERA_IDS.map((id, i) => ({ id, label: `camera ${i + 3}`, path: `cameras.${id}` })),
+    ];
+  }
+
+  let onvifDevices = [];
+
+  async function detectOnvif() {
+    const button = byId("onvifDetectBtn");
+    const status = byId("onvifStatus");
+    if (status) status.textContent = "Searching the network for ONVIF cameras…";
+    ctx.setBusy(button, true, "Searching…");
+    try {
+      const payload = await ctx.api("/api/camera/onvif/discover", { method: "POST", body: { timeout: 4 } });
+      onvifDevices = Array.isArray(payload.devices) ? payload.devices : [];
+      renderOnvifDevices();
+      if (!onvifDevices.length && status) {
+        status.textContent = "No ONVIF cameras answered. Check that the camera is on this LAN and that UDP 3702 is allowed.";
+      }
+    } catch (error) {
+      if (status) status.innerHTML = `<span class="text-warning">${ctx.esc(error.message)}</span>`;
+      ctx.toast(error.message, "danger");
+    } finally {
+      ctx.setBusy(button, false);
+    }
+  }
+
+  function renderOnvifDevices() {
+    const list = byId("onvifDeviceList");
+    const status = byId("onvifStatus");
+    if (!list) return;
+    if (status) status.textContent = `${onvifDevices.length} ONVIF camera${onvifDevices.length === 1 ? "" : "s"} found.`;
+    list.innerHTML = onvifDevices.map((device, index) => `
+      <div class="camera-device">
+        <div class="device-icon"><i class="bi bi-broadcast"></i></div>
+        <div class="min-w-0">
+          <div class="device-name">${ctx.esc(device.name || device.address || "ONVIF camera")}</div>
+          <div class="device-meta"><span class="mono">${ctx.esc(device.xaddr || `${device.address}:${device.port}`)}</span></div>
+        </div>
+        <div class="device-actions">
+          <button class="btn btn-ghost btn-sm" type="button" data-onvif-probe="${index}">Get streams</button>
+        </div>
+        <div class="w-100 mt-2" data-onvif-profiles="${index}"></div>
+      </div>`).join("");
+  }
+
+  async function probeOnvif(index) {
+    const device = onvifDevices[index];
+    if (!device) return;
+    const container = document.querySelector(`[data-onvif-profiles="${index}"]`);
+    const button = document.querySelector(`[data-onvif-probe="${index}"]`);
+    const username = byId("onvifUser")?.value || "";
+    const password = byId("onvifPass")?.value || "";
+    ctx.setBusy(button, true, "Contacting…");
+    try {
+      const payload = await ctx.api("/api/camera/onvif/probe", {
+        method: "POST",
+        body: { xaddr: device.xaddr, username, password, timeout: 8 },
+      });
+      renderOnvifProfiles(container, payload.device || {});
+    } catch (error) {
+      if (container) container.innerHTML = `<div class="small text-warning">${ctx.esc(error.message)}</div>`;
+      ctx.toast(error.message, "danger");
+    } finally {
+      ctx.setBusy(button, false);
+    }
+  }
+
+  function renderOnvifProfiles(container, device) {
+    if (!container) return;
+    const profiles = Array.isArray(device.profiles) ? device.profiles : [];
+    if (!profiles.length) {
+      container.innerHTML = '<div class="small text-muted-soft">No video profiles reported. Check the ONVIF username and password.</div>';
+      return;
+    }
+    const options = profiles.map((profile, index) => {
+      const size = profile.width && profile.height ? ` ${profile.width}×${profile.height}` : "";
+      const fps = profile.fps ? ` @ ${profile.fps}fps` : "";
+      const stream = profile.stream_uri ? "" : " (no stream URI)";
+      return `<option value="${index}">${ctx.esc(profile.name || profile.token)} · ${ctx.esc(profile.encoding || "?")}${size}${fps}${stream}</option>`;
+    }).join("");
+    container.dataset.profiles = JSON.stringify(profiles);
+    container.innerHTML = `
+      <div class="row g-2 align-items-end">
+        <div class="col-md-5">
+          <label class="form-label">Stream profile</label>
+          <select class="form-select form-select-sm" data-onvif-profile-select>${options}</select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Assign to</label>
+          <select class="form-select form-select-sm" data-onvif-target-select>
+            ${onvifTargets().map((target) => `<option value="${target.id}">${ctx.esc(target.label)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="col-md-3">
+          <button class="btn btn-primary btn-sm w-100" type="button" data-onvif-apply>Use stream</button>
+        </div>
+      </div>`;
+  }
+
+  function applyOnvifStream(container) {
+    const profiles = JSON.parse(container?.dataset.profiles || "[]");
+    const profileIndex = Number(container?.querySelector("[data-onvif-profile-select]")?.value || 0);
+    const targetId = container?.querySelector("[data-onvif-target-select]")?.value || "primary";
+    const profile = profiles[profileIndex];
+    if (!profile?.stream_uri) {
+      ctx.toast("This profile has no RTSP stream URI.", "warning");
+      return;
+    }
+    const target = onvifTargets().find((item) => item.id === targetId);
+    if (!target) return;
+    const uri = profile.stream_uri;
+    for (const item of onvifTargets()) {
+      if (item.id === target.id) continue;
+      const otherEnabled = form.querySelector(`[data-setting="${item.path}.enabled"]`);
+      const otherSource = form.querySelector(`[data-setting="${item.path}.source"]`);
+      if (otherEnabled?.checked && otherSource && String(otherSource.value).trim() === uri) {
+        ctx.toast(`That stream is already enabled for the ${item.label} camera.`, "warning");
+        return;
+      }
+    }
+    const sourceInput = form.querySelector(`[data-setting="${target.path}.source"]`);
+    const typeInput = form.querySelector(`[data-setting="${target.path}.type"]`);
+    const enabledInput = form.querySelector(`[data-setting="${target.path}.enabled"]`);
+    if (!sourceInput) return;
+    sourceInput.value = uri;
+    if (typeInput) typeInput.value = "ip";
+    if (enabledInput) enabledInput.checked = true;
+    markDirty(true);
+    showSection("camera");
+    ctx.toast(`ONVIF stream assigned to the ${target.label} camera. Save changes to apply.`, "info");
   }
 
   function renderAudioStatus(audio) {
@@ -1217,6 +1367,19 @@ export async function init(ctx) {
     const button = event.target.closest("[data-use-camera]");
     if (!button) return;
     applyDetectedDevice(button.dataset.index, button.dataset.useCamera);
+  });
+
+  byId("onvifDetectBtn").addEventListener("click", detectOnvif);
+  byId("onvifDeviceList").addEventListener("click", (event) => {
+    const probe = event.target.closest("[data-onvif-probe]");
+    if (probe) {
+      probeOnvif(Number(probe.dataset.onvifProbe));
+      return;
+    }
+    const apply = event.target.closest("[data-onvif-apply]");
+    if (apply) {
+      applyOnvifStream(apply.closest("[data-onvif-profiles]"));
+    }
   });
 
   document.querySelectorAll(".settings-nav [data-section]").forEach((button) => {
