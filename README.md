@@ -135,6 +135,7 @@ SHA-256: `3548671A4E6C4DD9775852A02A0A313EC1A1762D35677B75D1B0E0341E6D479B`
 | --- | --- |
 | Operating system | Windows 10 or Windows 11, 64-bit |
 | Python | 3.12.x, 64-bit |
+| RAM | 4 GB for a test run; 8 GB+ for production, 16-32 GB for four HD cameras with AI |
 | Camera | Up to four built-in/USB UVC cameras (DirectShow/MSMF) and/or IP RTSP/HTTP sources |
 | Microphone | Optional; any Windows capture device |
 | Disk | ~1 GB for the app and dependencies, plus recording space |
@@ -143,6 +144,12 @@ SHA-256: `3548671A4E6C4DD9775852A02A0A313EC1A1762D35677B75D1B0E0341E6D479B`
 The code is kept compatible with Python 3.12 even when a newer interpreter is
 used for development. The installer targets Python 3.12 because that is the
 tested runtime for the bundled dependencies.
+
+Memory is the main constraint: 4 GB is enough for a test run, 8-16 GB is
+comfortable for two or three cameras, and 16-32 GB lets four HD cameras run
+with AI analysis and continuous recording. The workload scales with the number
+of enabled cameras, resolution/FPS, recording mode and how often the guard
+analyses frames - see [docs/HARDWARE.md](docs/HARDWARE.md#scalability).
 
 ## Quick start (development)
 

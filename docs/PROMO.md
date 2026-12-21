@@ -54,6 +54,11 @@ Night vision, multi-camera recording, a daily recording timer, storage
 estimates and the AI guard are all built in. You bring the laptop and the
 webcams; it brings the eyes, the memory and the judgement.
 
+It runs on a spare 4 GB laptop for a test run, and scales with the machine:
+8-16 GB handles two or three HD cameras, while 16-32 GB lets four cameras run
+at full resolution with continuous recording and frequent AI analysis. More
+cores simply mean more cameras and more AI passes.
+
 **Download it from Releases, point it at your pets, and stop paying a
 subscription to watch your own house.**
 

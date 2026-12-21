@@ -22,15 +22,18 @@ Everything stays on the machine. No cloud AI is used.
 | Component | Requirement |
 | --- | --- |
 | OS | Windows 10 or 11, 64-bit |
-| RAM | 4 GB minimum (8 GB recommended) |
+| RAM | 4 GB for a test run (8 GB recommended, 16 GB+ for four cameras with AI) |
 | Disk | ~4 GB for the guard (models + Python environment) |
 | Python | 3.11+ (3.12 recommended) for the guard environment |
 | Node.js | 20+ (only for the WhatsApp bridge) |
 | Lycandrone Server | Installed from [Releases](https://github.com/kjunesh/LaptopCCTV/releases/latest) |
 | Camera | At least one working camera in Lycandrone |
 
-The guard is designed to run beside the CCTV service on the same low-memory
-laptop. CPU-only inference is expected; a GPU is not required.
+The guard is designed to run beside the CCTV service on the same laptop,
+including low-memory 4 GB hosts for a test run. CPU-only inference is
+expected; a GPU is not required. With more RAM and CPU you can enable more
+cameras, keep the vision model loaded longer and shorten the patrol interval -
+see [HARDWARE.md](HARDWARE.md#scalability) for sizing.
 
 ## 2. Install Lycandrone Server first
 

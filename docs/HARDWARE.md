@@ -11,7 +11,7 @@ reliability.
 | --- | --- | --- |
 | OS | Windows 10 22H2 or Windows 11, 64-bit | Current Windows 11 |
 | CPU | Dual-core x86-64 | Quad-core with AVX2, 2018 or newer |
-| RAM | 4 GB | 8-16 GB |
+| RAM | 4 GB (test run only) | 8-16 GB; 32 GB for four HD cameras with AI |
 | Disk | 20 GB free plus recording space | SSD for OS/database, HDD or external USB 3 drive for recordings |
 | Network | 100 Mbit Ethernet or Wi-Fi 5 | Gigabit Ethernet |
 | Power | Stay plugged in | Disable sleep; use a UPS |
@@ -19,6 +19,31 @@ reliability.
 The CPU does software H.264 encoding. A modern quad-core handles 720p at 15 fps
 comfortably; 1080p at 25 fps plus multiple viewers may use 30-60% of one core.
 Check **System → CPU** after a day of real use.
+
+### Scalability
+
+A 4 GB laptop is enough for a **test run** (one camera, guard with a small
+model), not for a production setup. The app has no fixed camera or model limit
+beyond the four camera slots, and uses whatever the machine offers:
+
+| RAM | CPU | Comfortable workload |
+| --- | --- | --- |
+| 4 GB | Dual-core | Test run: 1 camera at 720p, guard idle, VLM on demand with a 1024 context |
+| 8 GB | Quad-core | 2 cameras at 720p, guard + WhatsApp bridge, VLM patrol every 30 min |
+| 16 GB | 6-8 cores | 3-4 cameras at 1080p, continuous recording, guard chat + VLM, shorter patrol intervals |
+| 32 GB+ | 8+ cores | 4 cameras at 1080p/4K, multiple live viewers, AI summary on, larger chat model, frequent patrols |
+
+Practical tuning as hardware grows:
+
+- Raise `recording.fps`, resolution and JPEG quality per camera.
+- Lower `LYCAN_GUARD_VLM_PATROL_INTERVAL` (default 1800 s) for more AI passes.
+- Increase `LYCAN_GUARD_VLM_IDLE` so the vision model stays loaded.
+- Use a larger chat model (`LYCAN_LLAMA_MODEL_PATH`) for better phrasing.
+- Keep one camera per USB controller and prefer MJPG for high resolutions.
+
+More cameras and AI passes cost CPU and RAM roughly linearly; disk is the
+other limit - use the storage estimate on the Recording page before enabling
+continuous recording.
 
 ### Power and thermal settings
 
