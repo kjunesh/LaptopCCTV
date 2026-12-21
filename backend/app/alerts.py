@@ -321,6 +321,22 @@ class AlertService:
                 response = client.post(url, content=raw, headers=headers)
             if 200 <= response.status_code < 300:
                 return True, f"webhook delivered ({response.status_code})"
+            detail = f"Webhook rejected the request ({response.status_code}): {response.text[:200]}"
+            transient = response.status_code in {408, 425, 429, 500, 502, 503, 504}
+        except Exception as exc:
+            detail = f"{type(exc).__name__}: {exc}"
+            transient = True
+        if not transient:
+            return False, detail
+        # One retry covers the WhatsApp bridge's brief reconnect windows and
+        # other transient network hiccups without duplicating a real message.
+        LOG.info("Transient WhatsApp webhook error, retrying once: %s", detail)
+        time.sleep(2)
+        try:
+            with httpx.Client(timeout=20.0) as client:
+                response = client.post(url, content=raw, headers=headers)
+            if 200 <= response.status_code < 300:
+                return True, f"webhook delivered ({response.status_code}) after retry"
             return False, f"Webhook rejected the request ({response.status_code}): {response.text[:200]}"
         except Exception as exc:
             return False, f"{type(exc).__name__}: {exc}"

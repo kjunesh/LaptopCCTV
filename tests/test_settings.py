@@ -431,6 +431,92 @@ def test_explicit_night_profile_choice_is_preserved(database: Database) -> None:
     assert profile.night_vision_threshold == 30
 
 
+def test_whatsapp_webhook_retries_transient_failure(monkeypatch) -> None:
+    from types import SimpleNamespace as _NS
+
+    service = AlertService.__new__(AlertService)
+    alerts = AlertSettings(
+        whatsapp_enabled=True,
+        whatsapp_webhook_url="http://127.0.0.1:5678/webhook/lycandrone-motion",
+    )
+    calls: list[bytes] = []
+
+    class FakeResponse:
+        def __init__(self, status_code: int, text: str = "") -> None:
+            self.status_code = status_code
+            self.text = text
+
+    class FakeClient:
+        def __init__(self, *_args, **_kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc) -> None:
+            return None
+
+        def post(self, _url, content=None, headers=None):
+            calls.append(content or b"")
+            if len(calls) == 1:
+                return FakeResponse(500, '{"ok":false,"error":"Connection Closed"}')
+            return FakeResponse(200, '{"ok":true}')
+
+    monkeypatch.setattr("app.alerts.httpx.Client", FakeClient)
+    monkeypatch.setattr("app.alerts.time.sleep", lambda _seconds: None)
+    service.startup = _NS(public_url="http://127.0.0.1:8080")
+
+    ok, detail = service._send_whatsapp_webhook(
+        alerts,
+        {"message": "test"},
+        "test",
+        None,
+        event_type="test",
+    )
+    assert ok is True
+    assert "after retry" in detail
+    assert len(calls) == 2
+    assert calls[0] == calls[1]
+
+
+def test_whatsapp_webhook_does_not_retry_rejection(monkeypatch) -> None:
+    from types import SimpleNamespace as _NS
+
+    service = AlertService.__new__(AlertService)
+    alerts = AlertSettings(
+        whatsapp_enabled=True,
+        whatsapp_webhook_url="http://127.0.0.1:5678/webhook/lycandrone-motion",
+    )
+    calls: list[int] = []
+
+    class FakeResponse:
+        status_code = 401
+        text = "invalid signature"
+
+    class FakeClient:
+        def __init__(self, *_args, **_kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc) -> None:
+            return None
+
+        def post(self, _url, content=None, headers=None):
+            calls.append(1)
+            return FakeResponse()
+
+    monkeypatch.setattr("app.alerts.httpx.Client", FakeClient)
+    monkeypatch.setattr("app.alerts.time.sleep", lambda _seconds: None)
+    service.startup = _NS(public_url="http://127.0.0.1:8080")
+
+    ok, detail = service._send_whatsapp_webhook(alerts, {"message": "test"}, "test", None)
+    assert ok is False
+    assert "401" in detail
+    assert len(calls) == 1
+
+
 def test_critical_alert_bypasses_cooldown() -> None:
     import threading as _threading
     import time as _time

@@ -104,6 +104,12 @@ If a signing secret is configured, every POST includes
 `X-Lycandrone-Signature: sha256=<hmac>`. Verify it in your flow with the raw
 request body before acting on it.
 
+Transient delivery failures (connection errors, timeouts, HTTP 408/425/429 or
+5xx from the webhook) are retried once after two seconds using the identical
+signed body, so a brief bridge reconnect does not lose the alert. Definitive
+rejections such as 401 (bad signature) or 400 are returned immediately without
+retrying.
+
 The bundled n8n flow sends the text message. To also send the snapshot, add two
 HTTP Request nodes before it: upload the base64 image to
 `/{{PHONE_NUMBER_ID}}/media`, then send a message with `type: image` and the
