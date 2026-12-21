@@ -66,6 +66,12 @@ Mutating calls require the admin role and a CSRF token. Guard alerts are
 written to `lycan-guard.log` in `<data_dir>\logs`, so they appear in the
 **Logs** page next to `app.log`.
 
+Deploying the guard on another laptop (models, Python environment, scheduled
+tasks and the WhatsApp bridge) is covered in
+[docs/INSTALL-GUARD.md](docs/INSTALL-GUARD.md). `scripts/package-guard.ps1`
+builds a ready-to-copy bundle from a working installation, and
+`scripts/guard/setup-guard.ps1` installs it on the target machine.
+
 ## Download installer
 
 The Windows installer is published as a **GitHub Release asset**, not as a file
@@ -382,6 +388,7 @@ Interactive OpenAPI docs are disabled by default. Start with
 - [Remote access, DDNS and HTTPS](docs/REMOTE_ACCESS.md)
 - [Recording and retention](docs/RECORDING.md)
 - [Alerts](docs/ALERTS.md)
+- [Installing Lycan Guard and WhatsApp alerts](docs/INSTALL-GUARD.md)
 - [API and WebSocket protocol](docs/API.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Hardware notes](docs/HARDWARE.md)
